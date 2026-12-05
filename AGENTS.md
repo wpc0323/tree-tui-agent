@@ -43,6 +43,7 @@
 - **TypeScript 而非 Python**：本项目 60% 的复杂度在「父子关系、leaf 指针、快照清单对账」这类状态不变量上，类型系统能在编译期抓住一整类错误；公开分发靠 npm/Bun 一条命令，不要求用户装运行时。Python + textual 方案曾被评估并废弃，原因见 D11。
 - **OpenTUI 而非 Ink**：Ink 只有约 18 个组件、没有多栏容器与焦点管理，Claude Code 是 fork 了 Ink 自己重写渲染层才做出界面的。OpenTUI 提供 `ScrollBox`（含视口裁剪）、`Diff`、`Markdown`、`Code`、`Input`/`Textarea` 和嵌入式终端，正好覆盖本项目需要的三栏。
 - **Bun 而非 Node**：内建 `bun:sqlite` 与 `Bun.spawn`，省掉两个依赖；`bun build --compile` 能直接产单文件二进制，这是 D17 的分发前提。
+- **单文件二进制验证过可用**：`bun build --compile` 会把 OpenTUI 的原生库一起打包，产物约 128 MB，空目录里能直接渲染界面。体积换的是「不需要 Node、不需要装依赖」。
 - **测试用 Bun test 而非 Vitest**：OpenTUI 的原生 FFI 只在 Bun 运行时可用，Vitest 的 worker 跑在 Node 里，界面测试会直接抛 `native FFI is not available for this runtime yet`。
 
 **已知风险**：OpenTUI 仍在 v0.x，API 会变。因此 UI 层必须是薄适配层——`core/` 与 `snapshot/` 不得感知渲染库的存在，换渲染方案时只改 `ui/`。
@@ -115,6 +116,7 @@ tree-tui-agent/
 | 直接跑入口 | `bun run src/index.ts` |
 | 类型检查 | `bun x tsc --noEmit` |
 | Lint + 格式化 | `bun x biome check --write` |
+| 编译单文件二进制 | `bun run build` → `dist/tree-tui-agent`（Windows 自动加 `.exe`） |
 | 跑全部测试 | `bun run test`（即 `bun test`） |
 | 跑单个测试 | `bun test tests/session.test.ts` |
 | 打包单文件 | `bun build --compile src/index.ts --outfile dist/tree-tui-agent` |
