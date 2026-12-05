@@ -65,12 +65,13 @@ tree-tui-agent/
 │   ├── core/             # 纯逻辑，不 import ui、不 import 渲染库
 │   │   ├── session.ts    # 节点树、leaf 指针、上下文重建
 │   │   ├── types.ts      # Message / Node / Snapshot 类型
+│   │   ├── diff.ts       # 生成 unified diff，供确认框与界面渲染
 │   │   └── invariants.ts # 不变量断言（单父、无环、幂等）
 │   ├── agent/
 │   │   ├── llm.ts        # OpenAI 兼容客户端 + 流式解析
 │   │   ├── loop.ts       # tool_calls 循环与轮数上限
 │   │   ├── sandbox.ts    # 路径沙箱：语法层 / 字面层 / realpath 层三重校验
-│   │   └── tools/        # types(注册表) / read / shell（后续 write）
+│   │   └── tools/        # types(注册表) / read / write / shell
 │   ├── snapshot/
 │   │   ├── store.ts      # 独立 GIT_DIR 的 git 封装
 │   │   ├── manifest.ts   # 清单对齐（多删少补）
@@ -119,7 +120,7 @@ tree-tui-agent/
 
 **测试范围**：
 
-- **必须写测试**：`core/` 的树操作与上下文重建、`snapshot/manifest` 的对齐算法、切换幂等性（属性测试）、沙箱的越界与软链场景、确认被拒绝时命令确实没跑
+- **必须写测试**：`core/diff` 的 hunk 边界（空文件、新建、多 hunk、超大文件退化）、`core/` 的树操作与上下文重建、`snapshot/manifest` 的对齐算法、切换幂等性（属性测试）、沙箱的越界与软链场景、确认被拒绝时命令确实没跑
 - **碰子进程的测试必须自带时间上限**：超时用例要断言「实际耗时小于阈值」，否则进程杀不干净时测试会挂住而不是失败
 - **架构约束也要写成测试**：`tests/architecture.test.ts` 会检查「core 不引渲染库」「工具必须走 sandbox」「ui 不直接读文件」。规则只写在文档里会被忘掉，写成断言才能在提交前拦住。
 - **可以只人工验证**：UI 的视觉排布、颜色、键位手感

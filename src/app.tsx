@@ -25,6 +25,14 @@ interface PendingConfirm {
   resolve: (approved: boolean) => void
 }
 
+/** 确认框里的 diff 最多占多少行，超出部分不显示，避免把界面挤没 */
+const MAX_PREVIEW_LINES = 10
+
+function previewHeight(patch: string): number {
+  const lines = patch.split("\n").filter((line) => line !== "").length
+  return Math.min(lines, MAX_PREVIEW_LINES)
+}
+
 export function App({ session, send, tools, workspaceRoot, systemPrompt }: AppProps) {
   const [, bump] = useReducer((n: number) => n + 1, 0)
   const [busy, setBusy] = useState(false)
@@ -121,6 +129,11 @@ export function App({ session, send, tools, workspaceRoot, systemPrompt }: AppPr
         >
           <text fg="#e0af68" content={confirm.request.title} />
           {confirm.request.detail ? <text fg="#8a8a8a" content={confirm.request.detail} /> : null}
+          {confirm.request.preview ? (
+            <box style={{ height: previewHeight(confirm.request.preview) }}>
+              <diff diff={confirm.request.preview} view="unified" showLineNumbers />
+            </box>
+          ) : null}
           <text fg="#6b6b6b" content="按 y 允许 · n 拒绝" />
         </box>
       ) : null}

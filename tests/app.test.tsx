@@ -313,3 +313,63 @@ describe("执行前确认", () => {
     await setup.dispose()
   })
 })
+
+describe("写文件确认框的 diff", () => {
+  const writeTool: Tool = {
+    name: "write_file",
+    description: "写文件",
+    parameters: { type: "object", properties: {} },
+    async execute(_args, context) {
+      const ok = await context.approve?.({
+        kind: "file-write",
+        title: "覆盖 demo.txt",
+        detail: "+1 / -1 行",
+        preview: "--- a/demo.txt\n+++ b/demo.txt\n@@ -1,1 +1,1 @@\n-旧内容\n+新内容\n",
+      })
+      return ok ? "已覆盖 demo.txt" : "已拒绝写入"
+    },
+  }
+
+  it("diff 预览出现在确认框里，按 n 后回填拒绝文本", async () => {
+    const session = new Session()
+    let round = 0
+    const send: SendFn = async () => {
+      round += 1
+      if (round === 1) {
+        return {
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              { id: "c1", type: "function", function: { name: "write_file", arguments: "{}" } },
+            ],
+          },
+        }
+      }
+      return { message: { role: "assistant", content: "好的" } }
+    }
+
+    const setup = await mount(send, session, new ToolRegistry([writeTool]))
+    await act(async () => {
+      await setup.mockInput.typeText("改一下")
+      await setup.flush()
+      setup.mockInput.pressEnter()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    })
+    await setup.flush()
+
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("覆盖 demo.txt")
+    expect(frame).toContain("新内容")
+    expect(frame).toContain("旧内容")
+
+    await act(async () => {
+      setup.mockInput.pressKey("n")
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    })
+    await setup.flush()
+
+    expect(session.buildContext().some((m) => m.content === "已拒绝写入")).toBe(true)
+    await setup.dispose()
+  })
+})

@@ -1,11 +1,13 @@
 import type { ToolCall, ToolMessage } from "../../core/types"
 
 export interface ConfirmRequest {
-  kind: "command"
+  kind: "command" | "file-write"
   /** 展示给用户的一句话 */
   title: string
   /** 补充信息，例如工作目录、影响范围 */
   detail?: string
+  /** unified diff 文本，有则界面渲染成 diff 视图 */
+  preview?: string
 }
 
 export interface ToolContext {
