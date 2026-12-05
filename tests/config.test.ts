@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "bun:test"
 import { ConfigError, loadConfig } from "../src/config"
 
 const SECRET = "sk-sentinel-do-not-leak-0123456789"

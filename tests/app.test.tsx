@@ -1,0 +1,168 @@
+import { describe, expect, it } from "bun:test"
+import { testRender } from "@opentui/react/test-utils"
+import { act } from "react"
+import { App, type SendFn } from "../src/app"
+import { Session } from "../src/core/session"
+import type { ChatMessage } from "../src/core/types"
+
+type Setup = Awaited<ReturnType<typeof testRender>>
+
+const SIZE = { width: 90, height: 24 }
+
+function fakeSend(reply = "收到，这是回复"): { send: SendFn; received: ChatMessage[][] } {
+  const received: ChatMessage[][] = []
+  const send: SendFn = async (messages) => {
+    received.push(messages)
+    return { message: { role: "assistant", content: reply } }
+  }
+  return { send, received }
+}
+
+async function mount(send: SendFn, session: Session = new Session()): Promise<Setup> {
+  const setup = await testRender(
+    <App session={session} systemPrompt="你是助手" send={send} />,
+    SIZE,
+  )
+  await setup.renderOnce()
+  return setup
+}
+
+/**
+ * 在 act 内完成一次「输入 + 回车 + 等模型返回」。
+ * testRender 会开启 IS_REACT_ACT_ENVIRONMENT，act 之外的状态更新会被 React 丢弃，
+ * 表现为「模型已返回、界面不刷新」。
+ */
+async function say(setup: Setup, text: string): Promise<void> {
+  await act(async () => {
+    await setup.mockInput.typeText(text)
+    await setup.flush()
+    setup.mockInput.pressEnter()
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  })
+  await setup.flush()
+}
+
+describe("App 三栏布局", () => {
+  it("首次渲染出现三个栏位标题与操作提示", async () => {
+    const { send } = fakeSend()
+    const setup = await mount(send)
+    const frame = setup.captureCharFrame()
+
+    expect(frame).toContain("会话树")
+    expect(frame).toContain("对话")
+    expect(frame).toContain("输入")
+    expect(frame).toContain("Enter 发送")
+    await setup.dispose()
+  })
+
+  it("空会话时对话区给出引导文字", async () => {
+    const { send } = fakeSend()
+    const setup = await mount(send)
+    expect(setup.captureCharFrame()).toContain("输入一句话开始")
+    await setup.dispose()
+  })
+})
+
+describe("多轮对话", () => {
+  it("输入并按回车后，消息进入会话树并显示在对话区", async () => {
+    const session = new Session()
+    const { send, received } = fakeSend()
+    const setup = await mount(send, session)
+
+    await say(setup, "你好")
+
+    expect(received).toHaveLength(1)
+    expect(received[0]?.map((m) => m.content)).toEqual(["你是助手", "你好"])
+    expect(session.size).toBe(2)
+
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("你好")
+    expect(frame).toContain("收到，这是回复")
+    expect(frame).toContain("你")
+    expect(frame).toContain("助手")
+    await setup.dispose()
+  })
+
+  it("第二轮请求带上前一轮的完整上下文", async () => {
+    const session = new Session()
+    const { send, received } = fakeSend("第一轮回")
+    const setup = await mount(send, session)
+
+    await say(setup, "第一问")
+    await say(setup, "第二问")
+
+    expect(session.size).toBe(4)
+    expect(received[1]?.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"])
+    expect(received[1]?.map((m) => m.content)).toEqual(["你是助手", "第一问", "第一轮回", "第二问"])
+    await setup.dispose()
+  })
+
+  it("从旧节点续写时，发出去的上下文不含另一分支的内容", async () => {
+    const session = new Session()
+    session.append({ role: "user", content: "根问题" })
+    const a1 = session.append({ role: "assistant", content: "方案A" })
+    session.append({ role: "user", content: "A的后续" })
+    session.append({ role: "assistant", content: "A的答案" })
+    session.setLeaf(a1.id)
+
+    const { send, received } = fakeSend("方案B的回答")
+    const setup = await mount(send, session)
+    await say(setup, "改成方案B")
+
+    const sent = received[0]?.map((m) => m.content) ?? []
+    expect(sent).toEqual(["你是助手", "根问题", "方案A", "改成方案B"])
+    expect(sent).not.toContain("A的后续")
+    expect(sent).not.toContain("A的答案")
+
+    expect(setup.captureCharFrame()).toContain("方案B的回答")
+    await setup.dispose()
+  })
+
+  it("模型报错时展示错误，且不把占位消息写进历史", async () => {
+    const session = new Session()
+    const send: SendFn = async () => {
+      throw new Error("鉴权失败（HTTP 401）")
+    }
+    const setup = await mount(send, session)
+
+    await say(setup, "你好")
+
+    expect(session.size).toBe(1)
+    expect(setup.captureCharFrame()).toContain("鉴权失败（HTTP 401）")
+    await setup.dispose()
+  })
+
+  it("空白输入不会触发请求", async () => {
+    const session = new Session()
+    const { send, received } = fakeSend()
+    const setup = await mount(send, session)
+
+    await act(async () => {
+      setup.mockInput.pressEnter()
+    })
+    await setup.flush()
+
+    expect(received).toHaveLength(0)
+    expect(session.size).toBe(0)
+    await setup.dispose()
+  })
+})
+
+describe("会话树栏", () => {
+  it("分支以缩进与标记呈现，当前节点被标记", async () => {
+    const session = new Session()
+    const q = session.append({ role: "user", content: "问题" })
+    const a1 = session.append({ role: "assistant", content: "回答一" })
+    session.appendTo(q.id, { role: "assistant", content: "回答二" })
+    session.setLeaf(a1.id)
+
+    const { send } = fakeSend()
+    const setup = await mount(send, session)
+    const frame = setup.captureCharFrame()
+
+    expect(frame).toContain("回答一")
+    expect(frame).toContain("回答二")
+    expect(frame).toContain("●")
+    await setup.dispose()
+  })
+})

@@ -34,7 +34,7 @@
 | 界面库 | **OpenTUI** + React 渲染器 | 版本必须锁死，见本节末尾风险 |
 | 布局 | OpenTUI 的 flexbox style | 不引入 CSS 框架 |
 | Lint / 格式化 | **Biome** | 一个工具顶掉 eslint + prettier |
-| 测试 | **Vitest** | 含属性测试 |
+| 测试 | **Bun test**（`bun:test`） | 与界面共用运行时，见 D20；不用 Vitest |
 | 存储 | **`bun:sqlite`**（会话树）+ 独立 git 仓库（文件快照） | 不引第三方 ORM |
 | Agent 消息格式 | **OpenAI Chat Completions** | 见 §5 |
 
@@ -43,6 +43,7 @@
 - **TypeScript 而非 Python**：本项目 60% 的复杂度在「父子关系、leaf 指针、快照清单对账」这类状态不变量上，类型系统能在编译期抓住一整类错误；公开分发靠 npm/Bun 一条命令，不要求用户装运行时。Python + textual 方案曾被评估并废弃，原因见 D11。
 - **OpenTUI 而非 Ink**：Ink 只有约 18 个组件、没有多栏容器与焦点管理，Claude Code 是 fork 了 Ink 自己重写渲染层才做出界面的。OpenTUI 提供 `ScrollBox`（含视口裁剪）、`Diff`、`Markdown`、`Code`、`Input`/`Textarea` 和嵌入式终端，正好覆盖本项目需要的三栏。
 - **Bun 而非 Node**：内建 `bun:sqlite` 与 `Bun.spawn`，省掉两个依赖；`bun build --compile` 能直接产单文件二进制，这是 D17 的分发前提。
+- **测试用 Bun test 而非 Vitest**：OpenTUI 的原生 FFI 只在 Bun 运行时可用，Vitest 的 worker 跑在 Node 里，界面测试会直接抛 `native FFI is not available for this runtime yet`。
 
 **已知风险**：OpenTUI 仍在 v0.x，API 会变。因此 UI 层必须是薄适配层——`core/` 与 `snapshot/` 不得感知渲染库的存在，换渲染方案时只改 `ui/`。
 
@@ -53,8 +54,8 @@
 ```
 tree-tui-agent/
 ├── src/
-│   ├── index.ts          # 入口：命令行参数、启动
-│   ├── app.tsx           # 根组件：装配树栏 / 对话栏 / 输入框
+│   ├── index.tsx         # 入口：读配置、建 renderer、挂载 App
+│   ├── app.tsx           # 根组件：装配三栏 + 会话交互
 │   ├── ui/               # 只负责呈现，不含业务规则
 │   │   ├── tree-pane.tsx # 会话树视图（折叠、高亮 leaf、切分支）
 │   │   ├── chat-pane.tsx # 消息渲染（Markdown / Code / 流式）
@@ -108,8 +109,8 @@ tree-tui-agent/
 | 直接跑入口 | `bun run src/index.ts` |
 | 类型检查 | `bun x tsc --noEmit` |
 | Lint + 格式化 | `bun x biome check --write` |
-| 跑全部测试 | `bun run test` |
-| 跑单个测试 | `bun x vitest run tests/session.test.ts` |
+| 跑全部测试 | `bun run test`（即 `bun test`） |
+| 跑单个测试 | `bun test tests/session.test.ts` |
 | 打包单文件 | `bun build --compile src/index.ts --outfile dist/tree-tui-agent` |
 
 **提交前的最低要求**：`tsc --noEmit` 通过 + Biome 无报错 + 测试全绿。代理不得跳过，也不得在测试失败时代替用户宣称「已完成」。
@@ -197,6 +198,8 @@ tree-tui-agent/
 （实现期发现的新坑追加到这里）
 
 - **模型名以端点返回的报错为准，不要信文档写法**。DeepSeek 的模型 ID 实际是 `deepseek-flash` / `deepseek-v4-pro`；写 `deepseek-v4.1-flash` 会收到 400，且报错里会直接列出它接受的名字。遇到 400 先读服务端的 `error.message`，再猜。
+- **界面测试必须把交互包进 `act`**。`testRender` 会开启 `IS_REACT_ACT_ENVIRONMENT`，`act` 之外发生的状态更新会被 React 丢弃——现象是「模型已返回、界面不刷新」，很容易误判成渲染 bug。
+- **输入框提交后要手动清空**。`InputRenderable` 不自动清空 value，不清的话下一轮会把上一轮的文字接在前面。
 - **DeepSeek 默认开启思考模式**。实测「1+1=?」的 29 个输出 token 全是 `reasoning_tokens`，响应里还会多一个 `reasoning_content`。agent 每轮都调模型，不关掉就是每轮多付一份推理成本。`.env` 里设 `OPENAI_THINKING=disabled`；该字段不要回传给服务端，也不要塞进下一次请求的 `messages`。
 
 ---

@@ -111,12 +111,12 @@
 
 ---
 
-## D12｜工具链：Bun + Biome + Vitest（取代 D5）
+## D12｜工具链：Bun + Biome + Vitest（取代 D5；测试部分**已废弃**，见 D20）
 
 - **结论**：Bun 负责运行时、包管理、打包（`bun build --compile` 出单文件）；Biome 负责 lint 与格式化；Vitest 负责测试。
 - **理由**：Bun 内建 `bun:sqlite` 与 `Bun.spawn`，正好覆盖存储与执行命令两块，省两个依赖；Biome 一个工具顶掉 eslint + prettier 两套配置；Vitest 的 inline snapshot 适合给「清单对账」写断言。
 - **影响**：不再有 Python 工具链；`bun.lock` 必须入库以保证依赖可复现。
-- **状态**：已定
+- **状态**：测试运行器部分已废弃，其余（Bun + Biome）保留。原因见 D20。
 
 ---
 
@@ -191,6 +191,15 @@ src/
 - **结论**：`OPENAI_THINKING` 未设置时，请求体里**不出现** `thinking` 字段；只有显式写 `enabled` / `disabled` 才发送。
 - **理由**：`thinking` 是 DeepSeek 的扩展参数，不是 OpenAI 规范的一部分。无条件发送会让严格校验的兼容端点直接 400。同时实测 DeepSeek 默认就开思考（29 个输出 token 全是 reasoning_tokens），agent 每轮调用都多付一份推理成本，所以在本项目的默认 `.env` 里显式写 `disabled`。
 - **影响**：`reasoning_content` 只在开启时出现，不得回传给服务端，也不进下一次请求的 `messages`。
+- **状态**：已定
+
+---
+
+## D20｜测试运行器改用 Bun test
+
+- **结论**：测试统一用 `bun test`（`bun:test`），移除 Vitest。
+- **理由**：OpenTUI 的原生 FFI 只在 Bun 运行时可用。Vitest 的 worker 跑在 Node 里，界面测试直接抛 `native FFI is not available for this runtime yet`。保留两套运行器的代价是「跑全部测试」变成两条命令，而纯逻辑测试也没有另开运行时的必要。
+- **影响**：测试文件统一 `import { describe, expect, it } from "bun:test"`；`tsconfig` 需要 `jsxImportSource: "@opentui/react"` 才能识别 `<box>` / `<scrollbox>` 等内置元素；`it.each` 在 Bun 下可用。
 - **状态**：已定
 
 ---

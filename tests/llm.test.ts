@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "bun:test"
 import { chat, LlmError } from "../src/agent/llm"
 import type { Config } from "../src/config"
+import type { ToolCall } from "../src/core/types"
 
 const SECRET = "sk-sentinel-do-not-leak-0123456789"
 
@@ -120,7 +121,7 @@ describe("chat 响应解析", () => {
   })
 
   it("content 为 null 且带 tool_calls 时不报错，原样保留工具调用", async () => {
-    const toolCalls = [
+    const toolCalls: ToolCall[] = [
       { id: "call_1", type: "function", function: { name: "read_file", arguments: "{}" } },
     ]
     const { impl } = capture({

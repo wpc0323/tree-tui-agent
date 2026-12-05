@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "bun:test"
 import { assertTreeIntegrity, InvariantError } from "../src/core/invariants"
 import { Session, SessionError, type SessionNode } from "../src/core/session"
 import type { ChatMessage } from "../src/core/types"
@@ -97,7 +97,7 @@ describe("分支：切回旧节点后读不到后续", () => {
     session.setLeaf(a1.id)
 
     expect(session.buildContext().map((m) => m.content)).toEqual(["问题一", "回答一"])
-    expect(q1.id).toBe(session.ancestry()[1]?.id)
+    expect(session.ancestry().map((node) => node.id)).toEqual([a1.id, q1.id])
   })
 
   it("从中间节点分叉，两条分支共享祖先但互不可见", () => {
