@@ -1,4 +1,5 @@
 import type { ToolCall, ToolMessage } from "../../core/types"
+import type { RiskAssessment, RiskEvaluator } from "../danger"
 
 export interface ConfirmRequest {
   kind: "command" | "file-write"
@@ -8,6 +9,8 @@ export interface ConfirmRequest {
   detail?: string
   /** unified diff 文本，有则界面渲染成 diff 视图 */
   preview?: string
+  /** 危险度评估，供界面决定配色与措辞 */
+  risk?: RiskAssessment
 }
 
 export interface ToolContext {
@@ -18,6 +21,11 @@ export interface ToolContext {
    * 危险操作的默认值必须是拒绝，不能因为忘了接线就默默放行。
    */
   approve?: (request: ConfirmRequest) => Promise<boolean>
+  /**
+   * 风险评级器。未提供时使用内置默认（默认开启）——
+   * 提示能力忘了接线也不该直接失效。
+   */
+  risk?: RiskEvaluator
 }
 
 /** OpenAI 的 function 工具声明形状，直接塞进请求体的 tools 字段 */

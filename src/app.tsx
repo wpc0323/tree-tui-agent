@@ -1,6 +1,7 @@
 import type { KeyEvent } from "@opentui/core"
 import { useKeyboard } from "@opentui/react"
 import { useCallback, useReducer, useRef, useState } from "react"
+import type { RiskEvaluator } from "./agent/danger"
 import { runTurn, type TurnSend } from "./agent/loop"
 import type { ConfirmRequest, ToolContext, ToolRegistry } from "./agent/tools/types"
 import type { Session } from "./core/session"
@@ -17,12 +18,26 @@ export interface AppProps {
   tools: ToolRegistry
   /** 工作目录，工具的所有路径访问都被限制在此之内 */
   workspaceRoot: string
+  /** 风险评级器；不传则使用内置默认规则 */
+  risk?: RiskEvaluator
   systemPrompt?: string
 }
 
 interface PendingConfirm {
   request: ConfirmRequest
   resolve: (approved: boolean) => void
+}
+
+function riskColor(level?: "safe" | "warn" | "danger"): string {
+  if (level === "danger") return "#f7768e"
+  if (level === "warn") return "#e0af68"
+  return "#8a8a8a"
+}
+
+function riskTitle(level?: "safe" | "warn" | "danger"): string {
+  if (level === "danger") return "危险操作"
+  if (level === "warn") return "注意"
+  return "需要确认"
 }
 
 /** 确认框里的 diff 最多占多少行，超出部分不显示，避免把界面挤没 */
@@ -33,7 +48,7 @@ function previewHeight(patch: string): number {
   return Math.min(lines, MAX_PREVIEW_LINES)
 }
 
-export function App({ session, send, tools, workspaceRoot, systemPrompt }: AppProps) {
+export function App({ session, send, tools, workspaceRoot, risk, systemPrompt }: AppProps) {
   const [, bump] = useReducer((n: number) => n + 1, 0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -72,7 +87,7 @@ export function App({ session, send, tools, workspaceRoot, systemPrompt }: AppPr
     session.append({ role: "user", content: text })
     bump()
 
-    const context: ToolContext = { root: workspaceRoot, approve }
+    const context: ToolContext = { root: workspaceRoot, approve, risk }
 
     try {
       await runTurn({ session, send, tools, context, systemPrompt, onUpdate: bump })
@@ -124,10 +139,14 @@ export function App({ session, send, tools, workspaceRoot, systemPrompt }: AppPr
       {confirm ? (
         <box
           border
-          title="需要确认"
+          borderColor={riskColor(confirm.request.risk?.level)}
+          title={riskTitle(confirm.request.risk?.level)}
           style={{ flexShrink: 0, flexDirection: "column", paddingLeft: 1 }}
         >
-          <text fg="#e0af68" content={confirm.request.title} />
+          <text fg={riskColor(confirm.request.risk?.level)} content={confirm.request.title} />
+          {confirm.request.risk && confirm.request.risk.level !== "safe" ? (
+            <text fg="#f7768e" content={`⚠ ${confirm.request.risk.summary}`} />
+          ) : null}
           {confirm.request.detail ? <text fg="#8a8a8a" content={confirm.request.detail} /> : null}
           {confirm.request.preview ? (
             <box style={{ height: previewHeight(confirm.request.preview) }}>

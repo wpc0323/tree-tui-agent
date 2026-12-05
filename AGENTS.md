@@ -71,6 +71,8 @@ tree-tui-agent/
 │   │   ├── llm.ts        # OpenAI 兼容客户端 + 流式解析
 │   │   ├── loop.ts       # tool_calls 循环与轮数上限
 │   │   ├── sandbox.ts    # 路径沙箱：语法层 / 字面层 / realpath 层三重校验
+│   │   ├── danger.ts     # 危险操作分级：规则数据 + 评估器（只提示，不拦截）
+│   │   ├── risk-config.ts # 读取用户自定义风险规则并合并内置规则
 │   │   └── tools/        # types(注册表) / read / write / shell
 │   ├── snapshot/
 │   │   ├── store.ts      # 独立 GIT_DIR 的 git 封装
@@ -79,7 +81,7 @@ tree-tui-agent/
 │   │   └── guard.ts      # dirty 检测、外部 mtime 比对
 │   └── storage/
 │       ├── db.ts         # bun:sqlite schema 与迁移
-│       └── paths.ts      # 用户数据目录定位
+│       └── paths.ts      # 用户数据目录：配置、会话、快照
 ├── tests/
 ├── docs/decisions.md
 └── AGENTS.md
@@ -121,6 +123,7 @@ tree-tui-agent/
 **测试范围**：
 
 - **必须写测试**：`core/diff` 的 hunk 边界（空文件、新建、多 hunk、超大文件退化）、`core/` 的树操作与上下文重建、`snapshot/manifest` 的对齐算法、切换幂等性（属性测试）、沙箱的越界与软链场景、确认被拒绝时命令确实没跑
+- **危险识别的误报比漏报更伤**：误报会把用户训练成无脑按 y，警告随之失效。规则只匹配「命令位置」上的危险动词，`grep -r "rm -rf" docs` 必须判为安全。
 - **碰子进程的测试必须自带时间上限**：超时用例要断言「实际耗时小于阈值」，否则进程杀不干净时测试会挂住而不是失败
 - **架构约束也要写成测试**：`tests/architecture.test.ts` 会检查「core 不引渲染库」「工具必须走 sandbox」「ui 不直接读文件」。规则只写在文档里会被忘掉，写成断言才能在提交前拦住。
 - **可以只人工验证**：UI 的视觉排布、颜色、键位手感
@@ -163,6 +166,16 @@ tree-tui-agent/
 | 界面明示 | 标注「代码已回滚，依赖未回滚」 | 用户以为完整回滚，实际 `node_modules` 未动 |
 
 **快照触发时机**：只在工具或命令**确实修改了文件**时才落快照；无变更的节点标记「沿用最近祖先清单」，不新建对象。
+
+---
+
+## 6.1 用户配置：风险规则
+
+配置文件位于用户数据目录（Windows 为 `%LOCALAPPDATA%\tree-tui-agent\config.json`），不在项目内——风险偏好属于个人，不该因为 clone 别人的仓库就被改掉。
+
+- 规则是**声明式的**：`id / level / reason / target / pattern / flags`，只支持正则匹配，**不加载任何可执行内容**
+- 同 `id` 覆盖内置规则，新 `id` 追加；`enabled: false` 关闭提示但**保留确认**
+- 配置写错（JSON 破损、字段非法、正则编译失败）会直接启动失败并打印原因——静默降级会让人以为规则生效了
 
 ---
 

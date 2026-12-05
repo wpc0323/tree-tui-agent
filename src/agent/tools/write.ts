@@ -1,6 +1,7 @@
 import fs from "node:fs/promises"
 import path from "node:path"
 import { countChanges, unifiedDiff } from "../../core/diff"
+import { defaultRiskEvaluator } from "../danger"
 import { resolveInside, SandboxError } from "../sandbox"
 import type { Tool } from "./types"
 
@@ -58,6 +59,7 @@ export const writeFileTool: Tool = {
           title: `${isNew ? "新建" : "覆盖"} ${relative}`,
           detail: isNew ? `新增 ${added} 行` : `+${added} / -${removed} 行`,
           preview: patch,
+          risk: (context.risk ?? defaultRiskEvaluator).assessWrite(relative, isNew),
         })
       : false
 

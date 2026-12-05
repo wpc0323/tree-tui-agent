@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import { testRender } from "@opentui/react/test-utils"
 import { act } from "react"
+import { createRiskEvaluator, type RiskEvaluator } from "../src/agent/danger"
+import { runCommandTool } from "../src/agent/tools/shell"
 import { type Tool, ToolRegistry } from "../src/agent/tools/types"
 import { App, type SendFn } from "../src/app"
 import { Session } from "../src/core/session"
@@ -23,6 +25,7 @@ async function mount(
   send: SendFn,
   session: Session = new Session(),
   tools: ToolRegistry = new ToolRegistry([]),
+  risk?: RiskEvaluator,
 ): Promise<Setup> {
   const setup = await testRender(
     <App
@@ -31,6 +34,7 @@ async function mount(
       send={send}
       tools={tools}
       workspaceRoot={process.cwd()}
+      risk={risk}
     />,
     SIZE,
   )
@@ -370,6 +374,132 @@ describe("写文件确认框的 diff", () => {
     await setup.flush()
 
     expect(session.buildContext().some((m) => m.content === "已拒绝写入")).toBe(true)
+    await setup.dispose()
+  })
+})
+
+describe("危险操作的确认框", () => {
+  const dangerousTool: Tool = {
+    name: "danger_tool",
+    description: "危险工具",
+    parameters: { type: "object", properties: {} },
+    async execute(_args, context) {
+      const approved = await context.approve?.({
+        kind: "command",
+        title: "执行命令：rm -rf build",
+        detail: "工作目录：.",
+        risk: {
+          level: "danger",
+          findings: [{ id: "rm-recursive", level: "danger", reason: "递归删除文件" }],
+          summary: "递归删除文件",
+        },
+      })
+      return approved ? "已执行" : "已拒绝"
+    },
+  }
+
+  it("标题变为「危险操作」并显示风险原因，普通确认则不显示", async () => {
+    const session = new Session()
+    let round = 0
+    const send: SendFn = async () => {
+      round += 1
+      if (round === 1) {
+        return {
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              { id: "c1", type: "function", function: { name: "danger_tool", arguments: "{}" } },
+            ],
+          },
+        }
+      }
+      return { message: { role: "assistant", content: "好" } }
+    }
+
+    const setup = await mount(send, session, new ToolRegistry([dangerousTool]))
+    await act(async () => {
+      await setup.mockInput.typeText("清理一下")
+      await setup.flush()
+      setup.mockInput.pressEnter()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    })
+    await setup.flush()
+
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("危险操作")
+    expect(frame).toContain("递归删除文件")
+    expect(frame).toContain("rm -rf build")
+    await setup.dispose()
+  })
+})
+
+describe("风险提示开关与真实工具", () => {
+  function commandSend(): SendFn {
+    let round = 0
+    return async () => {
+      round += 1
+      if (round === 1) {
+        return {
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "c1",
+                type: "function",
+                function: { name: "run_command", arguments: '{"command":"rm -rf build"}' },
+              },
+            ],
+          },
+        }
+      }
+      return { message: { role: "assistant", content: "好" } }
+    }
+  }
+
+  async function runUntilConfirm(setup: Setup): Promise<string> {
+    await act(async () => {
+      await setup.mockInput.typeText("清理")
+      await setup.flush()
+      setup.mockInput.pressEnter()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    await setup.flush()
+    return setup.captureCharFrame()
+  }
+
+  it("默认规则下，rm -rf 的确认框标为危险并给出原因", async () => {
+    const setup = await mount(commandSend(), new Session(), new ToolRegistry([runCommandTool]))
+    const frame = await runUntilConfirm(setup)
+
+    expect(frame).toContain("危险操作")
+    expect(frame).toContain("递归删除文件")
+    await setup.dispose()
+  })
+
+  it("关闭风险提示后确认框回到普通样式，但确认依然存在", async () => {
+    const session = new Session()
+    const setup = await mount(
+      commandSend(),
+      session,
+      new ToolRegistry([runCommandTool]),
+      createRiskEvaluator({ enabled: false }),
+    )
+    const frame = await runUntilConfirm(setup)
+
+    expect(frame).toContain("需要确认")
+    expect(frame).not.toContain("危险操作")
+    // 关键：关掉提示不等于关掉确认
+    expect(frame).toContain("按 y 允许")
+
+    await act(async () => {
+      setup.mockInput.pressKey("n")
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    await setup.flush()
+
+    expect(session.buildContext().some((m) => m.content?.includes("拒绝"))).toBe(true)
     await setup.dispose()
   })
 })

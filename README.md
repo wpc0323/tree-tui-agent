@@ -65,6 +65,37 @@ tree-tui-agent
 | `OPENAI_TIMEOUT_MS` | 单次请求超时（毫秒） | `120000` |
 | `OPENAI_THINKING` | 思考模式 `enabled` / `disabled`，留空则不发送该字段 | 空 |
 
+### 风险提示规则（可选）
+
+执行命令或写文件前会弹确认框；危险操作会额外标红并给出原因。规则可以在用户数据目录里改，不必改代码：
+
+- Windows：`%LOCALAPPDATA%\tree-tui-agent\config.json`
+- 其他平台：`~/.config/tree-tui-agent/config.json`
+
+```json
+{
+  "enabled": true,
+  "rules": [
+    {
+      "id": "no-touch-dist",
+      "level": "danger",
+      "reason": "不要改构建产物",
+      "target": "command",
+      "pattern": "(^|[;&|]|\\n)\\s*(rm|mv)\\s+[^\\n]*\\bdist\\b"
+    },
+    {
+      "id": "sudo",
+      "level": "danger",
+      "reason": "这条我自己来",
+      "target": "command",
+      "pattern": "(^|[;&|]|\\n)\\s*sudo\\s+"
+    }
+  ]
+}
+```
+
+同 `id` 覆盖内置规则，新 `id` 追加；`enabled: false` 只关掉风险标注，**确认框仍然会出现**。规则只支持正则，不支持脚本或自然语言——判定必须是确定的。
+
 <!-- 待补：会话数据与快照存放在 %LOCALAPPDATA%\tree-tui-agent\
      快照忽略规则：跟随项目 .gitignore，另加固 .git/ node_modules/ .venv/ __pycache__/ -->
 

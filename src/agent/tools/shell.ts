@@ -1,4 +1,5 @@
 import path from "node:path"
+import { defaultRiskEvaluator } from "../danger"
 import { resolveInside, SandboxError } from "../sandbox"
 import type { Tool } from "./types"
 
@@ -50,6 +51,7 @@ export const runCommandTool: Tool = {
           kind: "command",
           title: `执行命令：${command}`,
           detail: `工作目录：${path.relative(context.root, cwd) || "."}`,
+          risk: (context.risk ?? defaultRiskEvaluator).assessCommand(command),
         })
       : false
 

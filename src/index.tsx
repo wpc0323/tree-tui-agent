@@ -1,16 +1,19 @@
 import { createCliRenderer } from "@opentui/core"
 import { createRoot } from "@opentui/react"
 import { chat } from "./agent/llm"
+import { buildEvaluator, readRiskConfig } from "./agent/risk-config"
 import { createToolRegistry } from "./agent/tools"
 import { App } from "./app"
 import { ConfigError, loadConfig } from "./config"
 import { Session } from "./core/session"
+import { configFile } from "./storage/paths"
 
 const SYSTEM_PROMPT = [
   "你是一个运行在终端里的编程助手。",
   "回答简洁，必要时给出可直接执行的命令。",
   "需要看文件时调用 read_file，不要猜测文件内容。",
   "需要执行命令时调用 run_command。",
+  "执行删除、覆盖、git 重置等破坏性操作前，先说明理由并等待确认；不确定就先问。",
   `当前平台：${process.platform}。命令由 ${process.platform === "win32" ? "cmd.exe" : "/bin/sh"} 执行，请使用该平台原生的命令语法，不要假定 Unix 工具存在。`,
 ].join("")
 
@@ -27,6 +30,15 @@ async function main(): Promise<void> {
     throw error
   }
 
+  let risk = buildEvaluator(null)
+  try {
+    risk = buildEvaluator(await readRiskConfig(configFile()))
+  } catch (error) {
+    console.error(`风险规则配置有误：${error instanceof Error ? error.message : String(error)}`)
+    console.error(`请检查 ${configFile()}，或删除该文件以使用默认规则。`)
+    process.exit(1)
+  }
+
   const renderer = await createCliRenderer({ exitOnCtrlC: true, targetFps: 30 })
   const root = createRoot(renderer)
   const session = new Session()
@@ -37,6 +49,7 @@ async function main(): Promise<void> {
       systemPrompt={SYSTEM_PROMPT}
       tools={createToolRegistry()}
       workspaceRoot={process.cwd()}
+      risk={risk}
       send={(messages, tools) => chat(config, messages, { tools })}
     />,
   )

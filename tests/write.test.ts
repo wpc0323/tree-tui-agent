@@ -188,3 +188,27 @@ describe("拒绝写入的情形", () => {
     expect(message).toContain("必须是字符串")
   })
 })
+
+describe("写入的风险评级", () => {
+  it("写 .git 内部文件被判为危险", async () => {
+    const root = await makeRoot()
+    const { approve, requests } = approver(true)
+    await fs.mkdir(path.join(root, ".git"), { recursive: true })
+
+    await writeFileTool.execute({ path: ".git/config", content: "x" }, { root, approve })
+    expect(requests[0]?.risk?.level).toBe("danger")
+    expect(requests[0]?.risk?.summary).toContain("版本库")
+  })
+
+  it("覆盖 .env 是警告，普通源码文件是安全", async () => {
+    const root = await makeRoot()
+    await fs.writeFile(path.join(root, ".env"), "A=1\n", "utf8")
+    const { approve, requests } = approver(true)
+
+    await writeFileTool.execute({ path: ".env", content: "A=2\n" }, { root, approve })
+    expect(requests[0]?.risk?.level).toBe("warn")
+
+    await writeFileTool.execute({ path: "src/a.ts", content: "x" }, { root, approve })
+    expect(requests[1]?.risk?.level).toBe("safe")
+  })
+})

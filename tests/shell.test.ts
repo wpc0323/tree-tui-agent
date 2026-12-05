@@ -129,3 +129,23 @@ describe("命令执行", () => {
     expect(message).toContain("非空字符串")
   })
 })
+
+describe("确认请求带上风险评级", () => {
+  it("递归删除被判为危险，并在确认请求里注明原因", async () => {
+    const root = await makeRoot()
+    const { approve, requests } = approver(false)
+    await runCommandTool.execute({ command: "rm -rf build" }, { root, approve })
+
+    expect(requests[0]?.risk?.level).toBe("danger")
+    expect(requests[0]?.risk?.summary).toContain("递归删除")
+  })
+
+  it("日常命令不被打上风险标记", async () => {
+    const root = await makeRoot()
+    const { approve, requests } = approver(false)
+    await runCommandTool.execute({ command: "git status" }, { root, approve })
+
+    expect(requests[0]?.risk?.level).toBe("safe")
+    expect(requests[0]?.risk?.findings).toEqual([])
+  })
+})
