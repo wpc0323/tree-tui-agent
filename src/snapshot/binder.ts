@@ -49,14 +49,18 @@ export class SnapshotBinder {
    * 返回值表示与「切换前」相比文件是否真的变了——没变就不必提示用户。
    */
   async captureLeaf(): Promise<"unchanged" | "changed" | "empty"> {
-    const leafId = this.#session.leafId
-    if (leafId === null) return "empty"
+    // 绑到「最近的用户消息节点」而不是 raw leaf：树只列用户消息，
+    // 一个节点代表「我提需求 + 助手做完」的完整状态，切过去才对得上。
+    const nodeId = this.#session.currentUserNode()
+    if (nodeId === null) return "empty"
 
-    const parentTree = this.treeFor(this.#session.getNode(leafId)?.parentId ?? null)
-    const tree = await this.#store.capture(leafId)
-    this.#captured.set(leafId, tree)
+    // 比较基准是「这个节点上次的快照」，没有才回落到祖先
+    const previous =
+      this.#captured.get(nodeId) ?? this.treeFor(this.#session.getNode(nodeId)?.parentId ?? null)
+    const tree = await this.#store.capture(nodeId)
+    this.#captured.set(nodeId, tree)
 
-    return parentTree !== null && parentTree === tree ? "unchanged" : "changed"
+    return previous !== null && previous === tree ? "unchanged" : "changed"
   }
 
   /** 把工作区对齐到该节点（或最近有快照的祖先） */

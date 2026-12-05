@@ -66,7 +66,7 @@ async function mount(
  * 必须轮询「会话节点数不再变化」才可靠。
  */
 async function settle(setup: Setup, session: Session): Promise<void> {
-  let lastSize = -1
+  let lastKey = ""
   let stable = 0
   for (let i = 0; i < 120; i += 1) {
     await act(async () => {
@@ -74,12 +74,14 @@ async function settle(setup: Setup, session: Session): Promise<void> {
     })
     await setup.flush()
     // 忙碌中界面会显示「等待模型回复…」，切换分支时也会；它消失才代表快照操作做完
-    const busy = setup.captureCharFrame().includes("等待模型回复")
-    if (session.size === lastSize && !busy) {
+    const frame = setup.captureCharFrame()
+    const busy = frame.includes("等待模型回复") || frame.includes("处理中…")
+    const key = `${session.size}:${session.leafId}`
+    if (key === lastKey && !busy) {
       stable += 1
       if (stable >= 3) return
     } else {
-      lastSize = session.size
+      lastKey = key
       stable = 0
     }
   }
@@ -102,12 +104,26 @@ async function press(
 ): Promise<void> {
   await act(async () => {
     setup.mockInput.pressKey(key, modifiers)
+    // 切换分支要跑几条 git 命令，给一段固定起步时间再轮询
+    await new Promise((resolve) => setTimeout(resolve, 120))
   })
   await settle(setup, session)
 }
 
 async function read(root: string, relative: string): Promise<string> {
   return fs.readFile(path.join(root, relative), "utf8")
+}
+
+/**
+ * 等到文件内容变成期望值。
+ * 切换分支是异步的（要跑几条 git 命令），轮询真实副作用比猜 sleep 时长可靠。
+ */
+async function waitForFile(root: string, relative: string, expected: string): Promise<void> {
+  for (let i = 0; i < 80; i += 1) {
+    const current = await fs.readFile(path.join(root, relative), "utf8").catch(() => "")
+    if (current === expected) return
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
 }
 
 describe("分支切换时回退文件状态", () => {
@@ -127,10 +143,12 @@ describe("分支切换时回退文件状态", () => {
 
     // 树上顺序：u1, a1, u2, a2 —— 从 a2 上移到 u2 再上移到 a1
     await press(setup, session, "b", { ctrl: true })
+    await press(setup, session, "RETURN") // 展开全屏
     await press(setup, session, "ARROW_UP")
     await press(setup, session, "ARROW_UP")
     await press(setup, session, "RETURN")
 
+    await waitForFile(root, "src/app.ts", "第一版")
     expect(await read(root, "src/app.ts")).toBe("第一版")
     expect(setup.captureCharFrame()).toContain("文件已回退到该节点")
     await setup.dispose()
@@ -147,18 +165,22 @@ describe("分支切换时回退文件状态", () => {
     await say(setup, "第二次", session)
 
     await press(setup, session, "b", { ctrl: true })
+    await press(setup, session, "RETURN") // 展开全屏
     await press(setup, session, "ARROW_UP")
     await press(setup, session, "ARROW_UP")
     await press(setup, session, "RETURN")
+    await waitForFile(root, "src/app.ts", "甲")
     expect(await read(root, "src/app.ts")).toBe("甲")
 
     // 切回最新节点（纯界面导航：多按下键，靠边界收敛）
     await press(setup, session, "b", { ctrl: true })
+    await press(setup, session, "RETURN")
     await press(setup, session, "ARROW_DOWN")
     await press(setup, session, "ARROW_DOWN")
     await press(setup, session, "ARROW_DOWN")
     await press(setup, session, "RETURN")
 
+    await waitForFile(root, "src/app.ts", "乙")
     expect(await read(root, "src/app.ts")).toBe("乙")
     await setup.dispose()
   })
@@ -177,6 +199,7 @@ describe("分支切换时回退文件状态", () => {
     const beforeSwitchLeaf = session.leafId
 
     await press(setup, session, "b", { ctrl: true })
+    await press(setup, session, "RETURN") // 展开全屏
     await press(setup, session, "ARROW_UP")
     await press(setup, session, "RETURN")
 
@@ -190,20 +213,24 @@ describe("分支切换时回退文件状态", () => {
     await setup.dispose()
   })
 
-  it("没有快照的节点被切换时，磁盘不动且有提示", async () => {
+  it("目标节点没有快照时，磁盘不动且有提示", async () => {
     const { root, repoDir } = await makeWorkspace()
     const session = new Session()
     const store = await openSnapshotStore({ root, repoDir })
     const snapshots = new SnapshotBinder(store, session)
 
-    // 手工造两轮，但先不拍快照
+    // 手工造两轮，只给「第二个问题」拍快照；切回第一个问题时没有可沿用的
     session.append({ role: "user", content: "问题一" })
     session.append({ role: "assistant", content: "回答一" })
+    session.append({ role: "user", content: "问题二" })
+    session.append({ role: "assistant", content: "回答二" })
     await fs.mkdir(path.join(root, "src"), { recursive: true })
     await fs.writeFile(path.join(root, "src", "app.ts"), "磁盘原样", "utf8")
+    await snapshots.captureLeaf()
 
     const setup = await mount(writingSend(root, []), session, snapshots, root)
     await press(setup, session, "b", { ctrl: true })
+    await press(setup, session, "RETURN") // 展开全屏
     await press(setup, session, "ARROW_UP")
     await press(setup, session, "RETURN")
 

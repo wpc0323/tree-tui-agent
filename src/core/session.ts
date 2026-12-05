@@ -118,6 +118,19 @@ export class Session {
     return [...(this.#children.get(parentId ?? ROOT_KEY) ?? [])]
   }
 
+  /**
+   * 当前分支上最近的用户消息节点。
+   * 树只列用户消息，快照也按它绑定——这样一个节点代表
+   * 「我提了需求、助手做完」的完整状态，切过去才对得上。
+   */
+  currentUserNode(): string | null {
+    if (this.#leafId === null) return null
+    for (const node of this.ancestry()) {
+      if (node.kind === "message" && node.message.role === "user") return node.id
+    }
+    return null
+  }
+
   /** 全部节点，供校验与序列化使用 */
   allNodes(): SessionNode[] {
     return [...this.#nodes.values()]

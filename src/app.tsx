@@ -1,16 +1,19 @@
 import type { KeyEvent } from "@opentui/core"
-import { useKeyboard } from "@opentui/react"
+import { useKeyboard, useTerminalDimensions } from "@opentui/react"
 import { useCallback, useEffect, useReducer, useRef, useState } from "react"
 import type { RiskEvaluator } from "./agent/danger"
+import type { Usage } from "./agent/llm"
 import { runTurn, type TurnSend, type TurnSummarize } from "./agent/loop"
 import type { ConfirmRequest, ToolContext, ToolRegistry } from "./agent/tools/types"
 import type { Session } from "./core/session"
 import type { SnapshotBinder } from "./snapshot/binder"
+import type { ModelSettingsInput } from "./storage/settings"
 import { ChatPane } from "./ui/chat-pane"
 import { Composer } from "./ui/composer"
 import { HINTS } from "./ui/keymap"
-import { TreePane } from "./ui/tree-pane"
-import { buildTreeRows, pathIdsOf } from "./ui/tree-rows"
+import { SettingsPanel } from "./ui/settings-panel"
+import { buildTreeRows, currentUserNodeId, pathIdsOf, type TreeRow } from "./ui/tree-rows"
+import { TreeView } from "./ui/tree-view"
 
 export type SendFn = TurnSend
 
@@ -29,6 +32,12 @@ export interface AppProps {
   snapshots?: SnapshotBinder
   /** 持久化；不传则只在内存里活着，关掉即丢 */
   persistence?: Persistence
+  /** 当前生效的模型接入信息，供设置面板回填 */
+  settings?: ModelSettingsInput
+  /** 保存设置并热切换模型；不传则设置面板不可用 */
+  onSaveSettings?: (next: ModelSettingsInput) => Promise<void>
+  /** 拉取端点支持的模型名；不传则不显示候选列表 */
+  listModels?: () => Promise<string[]>
   systemPrompt?: string
 }
 
@@ -38,6 +47,24 @@ export interface Persistence {
 }
 
 type Focus = "composer" | "tree"
+
+export interface UsageTotals {
+  prompt: number
+  completion: number
+  cacheHit: number
+  cacheMiss: number
+  /** 报告过缓存字段的调用次数；为 0 表示端点不提供该指标 */
+  reported: number
+}
+
+/** 底部状态：累计用量与缓存命中率；端点不报缓存时显示 — */
+export function formatUsage(totals: UsageTotals): string {
+  const cached = totals.cacheHit + totals.cacheMiss
+  const rate = cached > 0 ? `${Math.round((totals.cacheHit / cached) * 100)}%` : "—"
+  const total = totals.prompt + totals.completion
+  // 紧凑写法：一行内与键位提示并存，避免多占一行把错误提示挤出屏幕
+  return `↑${total} · 缓存 ${rate}`
+}
 
 interface PendingConfirm {
   request: ConfirmRequest
@@ -74,6 +101,9 @@ export function App({
   summarize,
   snapshots,
   persistence,
+  settings,
+  onSaveSettings,
+  listModels,
   systemPrompt,
 }: AppProps) {
   const [, bump] = useReducer((n: number) => n + 1, 0)
@@ -85,9 +115,29 @@ export function App({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const [draft, setDraft] = useState<string | undefined>(undefined)
   const [notice, setNotice] = useState<string | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [treeFullscreen, setTreeFullscreen] = useState(false)
+  const [models, setModels] = useState<string[]>([])
+  const [modelsError, setModelsError] = useState<string | null>(null)
+  const [usage, setUsage] = useState<UsageTotals>({
+    prompt: 0,
+    completion: 0,
+    cacheHit: 0,
+    cacheMiss: 0,
+    reported: 0,
+  })
   const busyRef = useRef(false)
 
   const rows = buildTreeRows(session, collapsed)
+  const term = useTerminalDimensions()
+
+  /**
+   * 全局按键处理器读这个 ref，而不是闭包里的 state。
+   * useKeyboard 的订阅时机与重渲染不同步，直接读闭包会拿到上一帧的值
+   * （典型症状：全屏后第二次 Enter 仍被当成「进入全屏」）。
+   */
+  const live = useRef({ confirm, settingsOpen, treeFullscreen, focus, selectedId, rows })
+  live.current = { confirm, settingsOpen, treeFullscreen, focus, selectedId, rows }
 
   const touch = useCallback(() => {
     bump()
@@ -95,6 +145,16 @@ export function App({
   }, [persistence, session])
 
   /** 切到某个 leaf 后，把它沿途的祖先都展开，否则会「切到看不见的节点」 */
+  const addUsage = useCallback((item: Usage) => {
+    setUsage((prev) => ({
+      prompt: prev.prompt + item.promptTokens,
+      completion: prev.completion + item.completionTokens,
+      cacheHit: prev.cacheHit + (item.cacheHitTokens ?? 0),
+      cacheMiss: prev.cacheMiss + (item.cacheMissTokens ?? 0),
+      reported: prev.reported + (item.cacheHitTokens !== undefined ? 1 : 0),
+    }))
+  }, [])
+
   const expandToLeaf = useCallback(() => {
     setCollapsed((prev) => {
       const next = new Set(prev)
@@ -105,9 +165,40 @@ export function App({
 
   useEffect(() => {
     if (focus === "tree" && selectedId === null) {
-      setSelectedId(session.leafId)
+      // 树里只有用户消息，选中位置要落在「最近的用户消息」上，而不是 raw leaf
+      setSelectedId(currentUserNodeId(session))
     }
-  }, [focus, selectedId, session.leafId])
+  }, [focus, selectedId, session])
+
+  const openSettings = useCallback(() => {
+    setSettingsOpen(true)
+    setModels([])
+    setModelsError(null)
+    if (!listModels) {
+      setModelsError("当前端点未提供模型列表接口，请直接填写模型名。")
+      return
+    }
+    void listModels()
+      .then((names) => setModels(names))
+      .catch((error: unknown) => {
+        setModelsError(error instanceof Error ? error.message : String(error))
+      })
+  }, [listModels])
+
+  const saveSettings = useCallback(
+    (next: ModelSettingsInput) => {
+      if (!onSaveSettings) return
+      void onSaveSettings(next)
+        .then(() => {
+          setSettingsOpen(false)
+          setNotice(`已切换到 ${next.model}`)
+        })
+        .catch((error: unknown) => {
+          setModelsError(`保存失败：${error instanceof Error ? error.message : String(error)}`)
+        })
+    },
+    [onSaveSettings],
+  )
 
   const approve = useCallback(
     (request: ConfirmRequest) =>
@@ -148,6 +239,7 @@ export function App({
         onUpdate: touch,
         contextLimitTokens,
         summarize,
+        onUsage: addUsage,
       })
     } catch (cause) {
       // 失败时不写入占位消息，避免污染历史；错误单独展示
@@ -169,15 +261,17 @@ export function App({
     }
   }
 
-  /** 在树上切换当前分支：先把工作区存到当前节点，再把磁盘对齐到目标节点 */
+  /**
+   * 在树上切换当前分支：先把工作区存到当前节点，再把磁盘对齐到目标节点。
+   * mode = "switch"：光标落到该消息本身（回到「这句话」的时刻）；
+   * mode = "edit"  ：退回它的父节点并回填原文，发送即产生同级新分支。
+   */
   const switchTo = useCallback(
-    async (id: string) => {
+    async (id: string, mode: "switch" | "edit") => {
       const node = session.getNode(id)
       if (!node) return
 
-      // 编辑重发：leaf 退回该消息的父节点，原文填进输入框，发送即产生新分支
-      const isUserMessage = node.kind === "message" && node.message.role === "user"
-      const targetId = isUserMessage ? node.parentId : node.id
+      const targetId = mode === "edit" ? node.parentId : node.id
 
       if (snapshots) {
         setBusy(true)
@@ -196,14 +290,16 @@ export function App({
         setBusy(false)
       }
 
-      if (isUserMessage && node.kind === "message") {
+      if (mode === "edit" && node.kind === "message") {
         session.setLeaf(node.parentId)
-        setDraft(node.message.content)
+        setDraft(node.message.content ?? "")
       } else {
         session.setLeaf(node.id)
       }
 
-      setSelectedId(session.leafId)
+      setSelectedId(currentUserNodeId(session))
+      // 切完就该回到对话；留在全屏会让输入框消失，焦点却停在 composer 上
+      setTreeFullscreen(false)
       setFocus("composer")
       expandToLeaf()
       touch()
@@ -211,17 +307,13 @@ export function App({
     [session, expandToLeaf, snapshots, touch],
   )
 
-  const moveSelection = useCallback(
-    (delta: number) => {
-      if (rows.length === 0) return
-      const current = rows.findIndex((row) => row.id === selectedId)
-      const base = current === -1 ? 0 : current
-      const nextIndex = Math.min(Math.max(base + delta, 0), rows.length - 1)
-      const next = rows[nextIndex]
-      if (next) setSelectedId(next.id)
-    },
-    [rows, selectedId],
-  )
+  const move = useCallback((list: TreeRow[], current: string | null, delta: number) => {
+    if (list.length === 0) return
+    const index = list.findIndex((row) => row.id === current)
+    const base = index === -1 ? 0 : index
+    const next = list[Math.min(Math.max(base + delta, 0), list.length - 1)]
+    if (next) setSelectedId(next.id)
+  }, [])
 
   const toggleCollapse = useCallback((id: string, next: boolean) => {
     setCollapsed((prev) => {
@@ -234,30 +326,47 @@ export function App({
 
   useKeyboard((key: KeyEvent) => {
     const name = key.name?.toLowerCase()
+    const state = live.current
 
-    if (confirm) {
+    if (state.confirm) {
       if (name === "y") settle(true)
       else if (name === "n" || name === "escape") settle(false)
       return
     }
 
+    if (key.ctrl && name === "p") {
+      if (state.settingsOpen) {
+        setSettingsOpen(false)
+        return
+      }
+      if (onSaveSettings) openSettings()
+      return
+    }
+
+    if (state.settingsOpen) return
+
     if (key.ctrl && name === "b") {
+      if (state.treeFullscreen) {
+        setTreeFullscreen(false)
+        setFocus("composer")
+        return
+      }
       setFocus((current) => (current === "tree" ? "composer" : "tree"))
       return
     }
 
-    if (focus !== "tree") return
+    if (state.focus !== "tree") return
 
-    const selected = rows.find((row) => row.id === selectedId)
+    const selected = state.rows.find((row) => row.id === state.selectedId)
 
     switch (name) {
       case "up":
       case "k":
-        moveSelection(-1)
+        move(state.rows, state.selectedId, -1)
         return
       case "down":
       case "j":
-        moveSelection(1)
+        move(state.rows, state.selectedId, 1)
         return
       case "left":
       case "h":
@@ -268,7 +377,15 @@ export function App({
         if (selected?.hasChildren && selected.collapsed) toggleCollapse(selected.id, false)
         return
       case "return":
-        if (selectedId) void switchTo(selectedId)
+        // 主页面按 Enter 展开全屏；全屏里 Enter 才是切换节点
+        if (!state.treeFullscreen) {
+          setTreeFullscreen(true)
+          return
+        }
+        if (state.selectedId) void switchTo(state.selectedId, "switch")
+        return
+      case "e":
+        if (state.selectedId) void switchTo(state.selectedId, "edit")
         return
       case "escape":
         setFocus("composer")
@@ -279,7 +396,34 @@ export function App({
   })
 
   const items = session.pathItems()
-  const hint = focus === "tree" ? HINTS.tree : HINTS.composer
+  const hint = settingsOpen ? HINTS.settings : focus === "tree" ? HINTS.tree : HINTS.composer
+
+  if (treeFullscreen) {
+    return (
+      <box style={{ flexDirection: "column", width: "100%", height: "100%" }}>
+        <box
+          border
+          borderColor="#7aa2f7"
+          title="会话树"
+          style={{ flexGrow: 1, minHeight: 0, flexDirection: "column", paddingTop: 1 }}
+        >
+          <TreeView
+            rows={rows}
+            selectedId={selectedId}
+            focused
+            width={Math.max(40, term.width - 4)}
+            viewportHeight={Math.max(4, term.height - 5)}
+          />
+        </box>
+        <box style={{ flexDirection: "row", paddingLeft: 1 }}>
+          <text fg="#6b6b6b" content={HINTS.treeFullscreen} />
+          {busy ? <text fg="#e0af68" content="  ·  处理中…" /> : null}
+          {notice ? <text fg="#7aa2f7" content={`  ·  ${notice}`} /> : null}
+          <text fg="#5c6370" content={`  ·  ${formatUsage(usage)}`} />
+        </box>
+      </box>
+    )
+  }
 
   return (
     <box style={{ flexDirection: "column", width: "100%", height: "100%" }}>
@@ -288,11 +432,15 @@ export function App({
           border
           borderColor={focus === "tree" ? "#7aa2f7" : undefined}
           title="会话树"
-          style={{ width: 32, flexShrink: 0, flexDirection: "column", paddingTop: 1 }}
+          style={{ width: 38, flexShrink: 0, flexDirection: "column", paddingTop: 1 }}
         >
-          <scrollbox style={{ flexGrow: 1, minHeight: 0 }}>
-            <TreePane rows={rows} selectedId={selectedId} focused={focus === "tree"} />
-          </scrollbox>
+          <TreeView
+            rows={rows}
+            selectedId={selectedId}
+            focused={focus === "tree"}
+            width={36}
+            viewportHeight={Math.max(4, term.height - 12)}
+          />
         </box>
 
         <box
@@ -335,24 +483,35 @@ export function App({
         </box>
       ) : null}
 
-      <box border title="输入" style={{ height: 3, flexShrink: 0 }}>
-        <Composer
-          onSubmit={handleSubmit}
-          disabled={busy || confirm !== null || focus === "tree"}
-          draft={draft}
-          placeholder={
-            confirm
-              ? "先回答上面的确认"
-              : focus === "tree"
-                ? "会话树已聚焦，Ctrl+B 返回"
-                : undefined
-          }
+      {settingsOpen && settings ? (
+        <SettingsPanel
+          initial={settings}
+          models={models}
+          modelError={modelsError}
+          onSave={saveSettings}
+          onCancel={() => setSettingsOpen(false)}
         />
-      </box>
+      ) : (
+        <box border title="输入" style={{ height: 3, flexShrink: 0 }}>
+          <Composer
+            onSubmit={handleSubmit}
+            disabled={busy || confirm !== null || focus === "tree"}
+            draft={draft}
+            placeholder={
+              confirm
+                ? "先回答上面的确认"
+                : focus === "tree"
+                  ? "会话树已聚焦，Ctrl+B 返回"
+                  : undefined
+            }
+          />
+        </box>
+      )}
 
       <box style={{ flexDirection: "row", paddingLeft: 1 }}>
         <text fg="#6b6b6b" content={hint} />
         {notice ? <text fg="#7aa2f7" content={`  ·  ${notice}`} /> : null}
+        <text fg="#5c6370" content={`  ·  ${formatUsage(usage)}`} />
       </box>
     </box>
   )

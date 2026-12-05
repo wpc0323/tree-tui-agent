@@ -6,6 +6,9 @@ export interface Usage {
   promptTokens: number
   completionTokens: number
   totalTokens: number
+  /** 命中缓存的前缀 token（DeepSeek 等端点提供）；缺省表示端点未报告 */
+  cacheHitTokens?: number
+  cacheMissTokens?: number
 }
 
 export interface ChatResponse {
@@ -138,6 +141,8 @@ export async function chat(
       prompt_tokens?: number
       completion_tokens?: number
       total_tokens?: number
+      prompt_cache_hit_tokens?: number
+      prompt_cache_miss_tokens?: number
     }
   }
 
@@ -151,6 +156,12 @@ export async function chat(
         promptTokens: payload.usage.prompt_tokens ?? 0,
         completionTokens: payload.usage.completion_tokens ?? 0,
         totalTokens: payload.usage.total_tokens ?? 0,
+        ...(payload.usage.prompt_cache_hit_tokens !== undefined
+          ? { cacheHitTokens: payload.usage.prompt_cache_hit_tokens }
+          : {}),
+        ...(payload.usage.prompt_cache_miss_tokens !== undefined
+          ? { cacheMissTokens: payload.usage.prompt_cache_miss_tokens }
+          : {}),
       }
     : undefined
 

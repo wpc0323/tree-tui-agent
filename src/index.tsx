@@ -1,6 +1,8 @@
+import fs from "node:fs/promises"
+import path from "node:path"
 import { createCliRenderer } from "@opentui/core"
 import { createRoot } from "@opentui/react"
-import { chat } from "./agent/llm"
+import { createChatClient } from "./agent/client"
 import { buildEvaluator, readRiskConfig } from "./agent/risk-config"
 import { createToolRegistry } from "./agent/tools"
 import { App } from "./app"
@@ -9,14 +11,8 @@ import { Session } from "./core/session"
 import { SnapshotBinder } from "./snapshot/binder"
 import { openSnapshotStore } from "./snapshot/store"
 import { openPersistence } from "./storage/db"
-import { configFile, sessionsFile } from "./storage/paths"
-
-const SUMMARY_PROMPT = [
-  "把下面的对话压缩成中文要点，供后续对话继续使用。",
-  "保留：已确认的结论、用户的要求与偏好、改过的文件与关键代码要点、未完成的事项。",
-  "丢弃：寒暄、重复内容、已被推翻的方案、工具的完整原始输出。",
-  "只输出摘要正文，不要加任何前后缀。",
-].join("")
+import { configFile, dataDir, sessionsFile } from "./storage/paths"
+import { applySettings, parseSettings, type SettingsFile } from "./storage/settings"
 
 const SYSTEM_PROMPT = [
   "你是一个运行在终端里的编程助手。",
@@ -48,6 +44,18 @@ async function main(): Promise<void> {
     console.error(`请检查 ${configFile()}，或删除该文件以使用默认规则。`)
     process.exit(1)
   }
+
+  // 用户目录里的设置优先于 .env：界面里改过就按改过的来
+  const settingsPath = path.join(dataDir(), "settings.json")
+  let saved: SettingsFile | null = null
+  try {
+    const raw = await fs.readFile(settingsPath, "utf8").catch(() => null)
+    if (raw) saved = parseSettings(JSON.parse(raw))
+  } catch (error) {
+    console.error(`设置文件有误，已忽略：${error instanceof Error ? error.message : String(error)}`)
+  }
+
+  let client = createChatClient(applySettings(config, saved))
 
   const renderer = await createCliRenderer({ exitOnCtrlC: true, targetFps: 30 })
   const root = createRoot(renderer)
@@ -87,7 +95,7 @@ async function main(): Promise<void> {
       tools={createToolRegistry()}
       workspaceRoot={process.cwd()}
       risk={risk}
-      contextLimitTokens={config.contextLimitTokens}
+      contextLimitTokens={client.config.contextLimitTokens}
       snapshots={snapshots}
       persistence={
         persistence && snapshots
@@ -96,14 +104,25 @@ async function main(): Promise<void> {
             ? { save: (current) => persistence.save(current) }
             : undefined
       }
-      summarize={async (transcript) => {
-        const result = await chat(config, [
-          { role: "system", content: SUMMARY_PROMPT },
-          { role: "user", content: transcript },
-        ])
-        return result.message.content ?? ""
+      settings={{
+        baseUrl: client.config.baseUrl,
+        apiKey: client.config.apiKey,
+        model: client.config.model,
       }}
-      send={(messages, tools) => chat(config, messages, { tools })}
+      listModels={() => client.listModels()}
+      onSaveSettings={async (next) => {
+        const merged: SettingsFile = {
+          baseUrl: next.baseUrl.trim(),
+          apiKey: next.apiKey.trim(),
+          model: next.model.trim(),
+        }
+        await fs.mkdir(path.dirname(settingsPath), { recursive: true })
+        await fs.writeFile(settingsPath, `${JSON.stringify(merged, null, 2)}\n`, "utf8")
+        // 热切换：后面的请求直接用新客户端，无需重启
+        client = createChatClient(applySettings(config, merged))
+      }}
+      summarize={(transcript) => client.summarize(transcript)}
+      send={(messages, tools) => client.send(messages, tools)}
     />,
   )
 }

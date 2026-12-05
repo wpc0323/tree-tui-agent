@@ -44,8 +44,10 @@ describe("绑定与沿用", () => {
     await binder.captureLeaf()
 
     const child = session.append(assistant("答"))
-    expect(binder.treeFor(child.id)).toBe(binder.treeFor(parent.id))
-    expect(binder.has(child.id)).toBe(false)
+    const next = session.append(user("下一个问题"))
+    expect(binder.treeFor(next.id)).toBe(binder.treeFor(parent.id))
+    expect(binder.has(next.id)).toBe(false)
+    expect(child.kind).toBe("message")
   })
 
   it("空会话拍照返回 empty，不会凭空建快照", async () => {
@@ -59,6 +61,7 @@ describe("绑定与沿用", () => {
     session.append(user("问"))
     await binder.captureLeaf()
 
+    // 再拍一次同一个用户节点，内容没动
     session.append(assistant("答"))
     expect(await binder.captureLeaf()).toBe("unchanged")
   })
@@ -93,6 +96,7 @@ describe("切换时的对齐", () => {
 
     await write(root, "a.txt", "第二版")
     await write(root, "b.txt", "新增")
+    session.append(user("第二个问题"))
     session.append(assistant("答"))
     await binder.captureLeaf()
 
@@ -108,6 +112,7 @@ describe("切换时的对齐", () => {
     await binder.captureLeaf()
 
     await write(root, "only-b.txt", "B")
+    session.append(user("进入 B"))
     const b = session.append(assistant("B"))
     await binder.captureLeaf()
 

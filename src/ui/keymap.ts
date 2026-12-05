@@ -4,6 +4,8 @@
 export const KEYMAP = {
   /** 在输入框与会话树之间切换焦点 */
   focusTree: "ctrl+b",
+  /** 打开模型设置面板（注意不要用 ctrl+m：终端里等同回车） */
+  settings: "ctrl+p",
   /** 提交输入内容 */
   submit: "return",
   /** 退出（由 renderer 的 exitOnCtrlC 处理，这里仅登记） */
@@ -14,13 +16,17 @@ export const KEYMAP = {
   /** 会话树内：折叠 / 展开 */
   fold: "left",
   unfold: "right",
-  /** 会话树内：切到选中节点 */
+  /** 会话树内：切到选中节点（回到该消息的时刻） */
   switchLeaf: "return",
+  /** 会话树内：编辑重发选中消息（退回父节点并回填原文） */
+  editResend: "e",
   /** 会话树内：回到输入框 */
   backToComposer: "escape",
 } as const
 
 export const HINTS = {
-  composer: "Enter 发送 · Ctrl+B 进会话树 · Ctrl+C 退出",
-  tree: "↑↓ 移动 · ←→ 折叠 · Enter 切换 · Ctrl+B 返回",
+  composer: "Enter 发送 · Ctrl+B 会话树 · Ctrl+P 模型设置 · Ctrl+C 退出",
+  settings: "Tab 切换字段 · Enter 保存 · Esc 取消",
+  tree: "Enter 展开全屏 · ↑↓ 移动 · ←→ 折叠 · e 编辑重发 · Ctrl+B 返回",
+  treeFullscreen: "↑↓ 移动 · ←→ 折叠 · Enter 切换 · e 编辑重发 · Ctrl+B 返回",
 } as const

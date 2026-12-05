@@ -164,20 +164,25 @@ describe("多轮对话", () => {
 })
 
 describe("会话树栏", () => {
-  it("分支以缩进与标记呈现，当前节点被标记", async () => {
+  it("两个分支并列呈现，当前分支被标记", async () => {
     const session = new Session()
-    const q = session.append({ role: "user", content: "问题" })
-    const a1 = session.append({ role: "assistant", content: "回答一" })
-    session.appendTo(q.id, { role: "assistant", content: "回答二" })
-    session.setLeaf(a1.id)
+    const q = session.append({ role: "user", content: "同一个起点" })
+    session.append({ role: "assistant", content: "应答" })
+    const branchA = session.append({ role: "user", content: "走方案 A" })
+    session.append({ role: "assistant", content: "A 做完了" })
+    session.appendTo(q.id, { role: "user", content: "走方案 B" })
+    session.setLeaf(branchA.id)
 
     const { send } = fakeSend()
     const setup = await mount(send, session)
     const frame = setup.captureCharFrame()
 
-    expect(frame).toContain("回答一")
-    expect(frame).toContain("回答二")
+    // 树只列我的消息：两条分支各占一行，用 ├─ / └─ 并列
+    expect(frame).toContain("├─")
+    expect(frame).toContain("└─")
     expect(frame).toContain("●")
+    // 分支 B 的正文不在树里（树只显示结构），也不在当前路径上
+    expect(frame).not.toContain("走方案 B")
     await setup.dispose()
   })
 })
@@ -518,8 +523,38 @@ describe("压缩节点在界面上的呈现", () => {
     expect(frame).toContain("摘要")
     expect(frame).toContain("已经答完")
     expect(frame).toContain("新的问题")
-    // 压缩前的回答仍在树上（历史没被删），但对话区已不再显示——只应出现一次
-    expect(frame.split("很早的回答").length - 1).toBe(1)
+    // 压缩前的回答仍在树上（历史没被删），但树只显示结构、对话区只剩摘要——所以一次都不该出现
+    expect(frame).not.toContain("很早的回答")
+    await setup.dispose()
+  })
+})
+
+describe("用量统计", () => {
+  it("模型返回 usage 后，底部显示累计 token 与缓存命中率", async () => {
+    const session = new Session()
+    const send: SendFn = async () => ({
+      message: { role: "assistant", content: "好" },
+      usage: {
+        promptTokens: 1000,
+        completionTokens: 200,
+        totalTokens: 1200,
+        cacheHitTokens: 700,
+        cacheMissTokens: 300,
+      },
+    })
+
+    const setup = await mount(send, session)
+    await act(async () => {
+      await setup.mockInput.typeText("你好")
+      await setup.flush()
+      setup.mockInput.pressEnter()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    await setup.flush()
+
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("↑1200")
+    expect(frame).toContain("缓存 70%")
     await setup.dispose()
   })
 })

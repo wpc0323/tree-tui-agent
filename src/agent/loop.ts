@@ -1,12 +1,13 @@
 import type { Session } from "../core/session"
 import { estimateMessagesTokens } from "../core/tokens"
 import type { AssistantMessage, ChatMessage } from "../core/types"
+import type { Usage } from "./llm"
 import type { ToolContext, ToolDefinition, ToolRegistry } from "./tools/types"
 
 export type TurnSend = (
   messages: ChatMessage[],
   tools?: ToolDefinition[],
-) => Promise<{ message: AssistantMessage }>
+) => Promise<{ message: AssistantMessage; usage?: Usage }>
 
 /** 把对话压缩成一段文字。由调用方注入（默认实现走模型），便于测试替换 */
 export type TurnSummarize = (transcript: string) => Promise<string>
@@ -31,6 +32,8 @@ export interface RunTurnOptions {
   /** 上下文上限（估算 token）。与 summarize 同时提供才会触发压缩 */
   contextLimitTokens?: number
   summarize?: TurnSummarize
+  /** 每次模型调用的用量，用于界面统计缓存命中与累计消耗 */
+  onUsage?: (usage: Usage) => void
 }
 
 const DEFAULT_MAX_ROUNDS = 8
@@ -51,6 +54,7 @@ export async function runTurn(options: RunTurnOptions): Promise<void> {
     await maybeCompact(options)
 
     const response = await send(session.buildContext(systemPrompt), tools.definitions)
+    if (response.usage) options.onUsage?.(response.usage)
     session.append(response.message)
     onUpdate?.()
 

@@ -134,6 +134,38 @@ describe("chat 响应解析", () => {
     expect(result.message.tool_calls).toEqual(toolCalls)
   })
 
+  it("解析缓存命中/未命中 token（端点报告时才有）", async () => {
+    const { impl } = capture({
+      choices: [{ message: { role: "assistant", content: "ok" } }],
+      usage: {
+        prompt_tokens: 1000,
+        completion_tokens: 20,
+        total_tokens: 1020,
+        prompt_cache_hit_tokens: 800,
+        prompt_cache_miss_tokens: 200,
+      },
+    })
+    const result = await chat(config, [{ role: "user", content: "hi" }], { fetchImpl: impl })
+
+    expect(result.usage).toEqual({
+      promptTokens: 1000,
+      completionTokens: 20,
+      totalTokens: 1020,
+      cacheHitTokens: 800,
+      cacheMissTokens: 200,
+    })
+  })
+
+  it("端点不报缓存时，用量里不出现相关字段", async () => {
+    const { impl } = capture({
+      choices: [{ message: { role: "assistant", content: "ok" } }],
+      usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 },
+    })
+    const result = await chat(config, [{ role: "user", content: "hi" }], { fetchImpl: impl })
+
+    expect(result.usage).not.toHaveProperty("cacheHitTokens")
+  })
+
   it("保留 reasoning_content，供调用方自行决定是否展示", async () => {
     const { impl } = capture({
       choices: [{ message: { role: "assistant", content: "答", reasoning_content: "想一想" } }],

@@ -62,7 +62,9 @@ tree-tui-agent/
 │   │   ├── chat-pane.tsx # 消息渲染（Markdown / Code / 流式）
 │   │   ├── diff-pane.tsx # 当前节点改了哪些文件（用 Diff 组件）
 │   │   ├── composer.tsx  # 输入框
-│   │   ├── tree-rows.ts  # 会话树拍平成可渲染行（纯函数，可单测）
+│   │   ├── tree-rows.ts  # 树拍平 + 行文本（只列用户消息，rowLine/spineLine/previewLine）
+│   │   ├── tree-view.tsx # 树视图 + 视口跟随（滚动居中）
+│   │   ├── scroll.ts     # 视口跟随即纯函数（可单测）
 │   │   └── keymap.ts     # 键位与提示文案集中定义
 │   ├── core/             # 纯逻辑，不 import ui、不 import 渲染库
 │   │   ├── session.ts    # 节点树、leaf 指针、上下文重建
@@ -74,6 +76,7 @@ tree-tui-agent/
 │   │   ├── llm.ts        # OpenAI 兼容客户端 + 流式解析
 │   │   ├── loop.ts       # tool_calls 循环与轮数上限
 │   │   ├── sandbox.ts    # 路径沙箱：语法层 / 字面层 / realpath 层三重校验
+│   │   ├── client.ts     # 聊天客户端：send / summarize / listModels
 │   │   ├── danger.ts     # 危险操作分级：规则数据 + 评估器（只提示，不拦截）
 │   │   ├── risk-config.ts # 读取用户自定义风险规则并合并内置规则
 │   │   └── tools/        # types(注册表) / read / write / shell
@@ -83,6 +86,7 @@ tree-tui-agent/
 │   │   ├── binder.ts     # 节点 ↔ 文件树绑定、切换时先存当前再回退目标
 │   └── storage/
 │       ├── db.ts         # bun:sqlite：会话树与快照绑定的存取
+│       ├── settings.ts   # 界面改过的模型设置（优先于 .env）
 │       └── paths.ts      # 用户数据目录：配置、会话、快照
 ├── tests/
 ├── docs/decisions.md
@@ -126,6 +130,11 @@ tree-tui-agent/
 **测试范围**：
 
 - **必须写测试**：`core/diff` 的 hunk 边界（空文件、新建、多 hunk、超大文件退化）、`core/` 的树操作与上下文重建、`snapshot/manifest` 的对齐算法、切换幂等性（属性测试）、沙箱的越界与软链场景、确认被拒绝时命令确实没跑
+- **`Ctrl+M` 在终端里等同回车**（0x0D），不能用作快捷键。本项目用 `Ctrl+P` 开设置面板。
+- **单独按 ESC 在测试环境里不产生按键事件**，所以开关类操作必须再提供一个可靠键（设置面板同时支持 `Ctrl+P` 关闭）。
+- **全局按键处理器要读 ref，不要读闭包**：`useKeyboard` 的订阅与重渲染不同步，读闭包会拿到上一帧的 state（症状：全屏后第二次 Enter 仍被当成「进入全屏」）。本项目用 `live` ref 存最新 state。
+- **滚动位置不能靠查布局**：组件刚挂载时 `viewport.height`、`scrollHeight` 都是 0，赋值会被钳到 0。改成由终端尺寸 + 行高算出目标值，并对「赋值没生效」做几次重试。
+- **树只画结构，正文按需展开**：`rowLine` 只管连接符与角色标签，`previewLine` 只在选中时渲染正文。正文塞进每一行会让深树无法阅读（截图中一行文本换行成两行，把结构挤没了）。
 - **危险识别的误报比漏报更伤**：误报会把用户训练成无脑按 y，警告随之失效。规则只匹配「命令位置」上的危险动词，`grep -r "rm -rf" docs` 必须判为安全。
 - **碰子进程的测试必须自带时间上限**：超时用例要断言「实际耗时小于阈值」，否则进程杀不干净时测试会挂住而不是失败
 - **架构约束也要写成测试**：`tests/architecture.test.ts` 会检查「core 不引渲染库」「工具必须走 sandbox」「ui 不直接读文件」。规则只写在文档里会被忘掉，写成断言才能在提交前拦住。
