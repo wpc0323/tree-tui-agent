@@ -1,0 +1,25 @@
+{
+  "name": "tree-tui-agent",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Terminal AI agent with a branchable conversation tree that also rolls back file state",
+  "license": "MIT",
+  "engines": {
+    "bun": ">=1.2"
+  },
+  "scripts": {
+    "dev": "bun run src/index.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check",
+    "lint:fix": "biome check --write"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
