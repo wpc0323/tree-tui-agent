@@ -69,7 +69,7 @@ tree-tui-agent/
 │   ├── agent/
 │   │   ├── llm.ts        # OpenAI 兼容客户端 + 流式解析
 │   │   ├── loop.ts       # tool_calls 循环与轮数上限
-│   │   ├── sandbox.ts    # 路径沙箱：所有文件访问的唯一入口
+│   │   ├── sandbox.ts    # 路径沙箱：语法层 / 字面层 / realpath 层三重校验
 │   │   └── tools/        # types(注册表) / read（后续 shell、write）
 │   ├── snapshot/
 │   │   ├── store.ts      # 独立 GIT_DIR 的 git 封装
@@ -119,7 +119,8 @@ tree-tui-agent/
 
 **测试范围**：
 
-- **必须写测试**：`core/` 的树操作与上下文重建、`snapshot/manifest` 的对齐算法、切换幂等性（属性测试）
+- **必须写测试**：`core/` 的树操作与上下文重建、`snapshot/manifest` 的对齐算法、切换幂等性（属性测试）、沙箱的越界与软链场景
+- **架构约束也要写成测试**：`tests/architecture.test.ts` 会检查「core 不引渲染库」「工具必须走 sandbox」「ui 不直接读文件」。规则只写在文档里会被忘掉，写成断言才能在提交前拦住。
 - **可以只人工验证**：UI 的视觉排布、颜色、键位手感
 - **不要做**：终端像素级快照测试——主题/字体/尺寸一变就红，维护成本高于收益
 
