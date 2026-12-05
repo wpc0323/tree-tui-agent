@@ -1,6 +1,8 @@
-import { useReducer, useRef, useState } from "react"
+import type { KeyEvent } from "@opentui/core"
+import { useKeyboard } from "@opentui/react"
+import { useCallback, useReducer, useRef, useState } from "react"
 import { runTurn, type TurnSend } from "./agent/loop"
-import type { ToolContext, ToolRegistry } from "./agent/tools/types"
+import type { ConfirmRequest, ToolContext, ToolRegistry } from "./agent/tools/types"
 import type { Session } from "./core/session"
 import { ChatPane } from "./ui/chat-pane"
 import { Composer } from "./ui/composer"
@@ -18,11 +20,38 @@ export interface AppProps {
   systemPrompt?: string
 }
 
+interface PendingConfirm {
+  request: ConfirmRequest
+  resolve: (approved: boolean) => void
+}
+
 export function App({ session, send, tools, workspaceRoot, systemPrompt }: AppProps) {
   const [, bump] = useReducer((n: number) => n + 1, 0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [confirm, setConfirm] = useState<PendingConfirm | null>(null)
   const busyRef = useRef(false)
+
+  const approve = useCallback(
+    (request: ConfirmRequest) =>
+      new Promise<boolean>((resolve) => {
+        setConfirm({ request, resolve })
+      }),
+    [],
+  )
+
+  const settle = useCallback((approved: boolean) => {
+    setConfirm((current) => {
+      current?.resolve(approved)
+      return null
+    })
+  }, [])
+
+  useKeyboard((key: KeyEvent) => {
+    const name = key.name?.toLowerCase()
+    if (name === "y") settle(true)
+    else if (name === "n" || name === "escape") settle(false)
+  })
 
   const handleSubmit = async (value: string) => {
     const text = value.trim()
@@ -35,17 +64,10 @@ export function App({ session, send, tools, workspaceRoot, systemPrompt }: AppPr
     session.append({ role: "user", content: text })
     bump()
 
-    const context: ToolContext = { root: workspaceRoot }
+    const context: ToolContext = { root: workspaceRoot, approve }
 
     try {
-      await runTurn({
-        session,
-        send,
-        tools,
-        context,
-        systemPrompt,
-        onUpdate: bump,
-      })
+      await runTurn({ session, send, tools, context, systemPrompt, onUpdate: bump })
     } catch (cause) {
       // 失败时不写入占位消息，避免污染历史；错误单独展示
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -80,7 +102,7 @@ export function App({ session, send, tools, workspaceRoot, systemPrompt }: AppPr
           <scrollbox
             style={{ flexGrow: 1, minHeight: 0, stickyScroll: true, stickyStart: "bottom" }}
           >
-            <ChatPane items={items} pending={busy ? "等待模型回复…" : undefined} />
+            <ChatPane items={items} pending={busy && !confirm ? "等待模型回复…" : undefined} />
           </scrollbox>
         </box>
       </box>
@@ -91,8 +113,24 @@ export function App({ session, send, tools, workspaceRoot, systemPrompt }: AppPr
         </box>
       ) : null}
 
+      {confirm ? (
+        <box
+          border
+          title="需要确认"
+          style={{ flexShrink: 0, flexDirection: "column", paddingLeft: 1 }}
+        >
+          <text fg="#e0af68" content={confirm.request.title} />
+          {confirm.request.detail ? <text fg="#8a8a8a" content={confirm.request.detail} /> : null}
+          <text fg="#6b6b6b" content="按 y 允许 · n 拒绝" />
+        </box>
+      ) : null}
+
       <box border title="输入" style={{ height: 3, flexShrink: 0 }}>
-        <Composer onSubmit={handleSubmit} busy={busy} />
+        <Composer
+          onSubmit={handleSubmit}
+          disabled={busy || confirm !== null}
+          placeholder={confirm ? "先回答上面的确认" : undefined}
+        />
       </box>
 
       <box style={{ flexDirection: "row", paddingLeft: 1 }}>

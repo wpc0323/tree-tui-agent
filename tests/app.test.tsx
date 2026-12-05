@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { testRender } from "@opentui/react/test-utils"
 import { act } from "react"
-import { ToolRegistry } from "../src/agent/tools/types"
+import { type Tool, ToolRegistry } from "../src/agent/tools/types"
 import { App, type SendFn } from "../src/app"
 import { Session } from "../src/core/session"
 import type { ChatMessage } from "../src/core/types"
@@ -221,6 +221,95 @@ describe("工具调用可视化", () => {
     expect(frame).toContain("echo: 内容")
     expect(frame).toContain("读完了")
     expect(session.size).toBe(4)
+    await setup.dispose()
+  })
+})
+
+describe("执行前确认", () => {
+  const needsApproval: Tool = {
+    name: "needs_approval",
+    description: "需要用户确认",
+    parameters: { type: "object", properties: {} },
+    async execute(_args, context) {
+      const approved = await context.approve?.({
+        kind: "command",
+        title: "执行命令：echo hi",
+        detail: "工作目录：.",
+      })
+      return approved ? "已执行" : "已拒绝"
+    },
+  }
+
+  function twoRoundSend(): SendFn {
+    let round = 0
+    return async () => {
+      round += 1
+      if (round === 1) {
+        return {
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              { id: "c1", type: "function", function: { name: "needs_approval", arguments: "{}" } },
+            ],
+          },
+        }
+      }
+      return { message: { role: "assistant", content: "结束" } }
+    }
+  }
+
+  async function submitAndWait(setup: Setup, text: string): Promise<void> {
+    await act(async () => {
+      await setup.mockInput.typeText(text)
+      await setup.flush()
+      setup.mockInput.pressEnter()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    })
+    await setup.flush()
+  }
+
+  it("确认框显示待执行命令与按键提示", async () => {
+    const setup = await mount(twoRoundSend(), new Session(), new ToolRegistry([needsApproval]))
+    await submitAndWait(setup, "帮我跑一下")
+
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("需要确认")
+    expect(frame).toContain("执行命令：echo hi")
+    expect(frame).toContain("按 y 允许")
+    await setup.dispose()
+  })
+
+  it("按 n 拒绝，工具回填拒绝文本", async () => {
+    const session = new Session()
+    const setup = await mount(twoRoundSend(), session, new ToolRegistry([needsApproval]))
+    await submitAndWait(setup, "帮我跑一下")
+
+    await act(async () => {
+      setup.mockInput.pressKey("n")
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    })
+    await setup.flush()
+
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("已拒绝")
+    expect(session.buildContext().some((m) => m.content === "已拒绝")).toBe(true)
+    await setup.dispose()
+  })
+
+  it("按 y 允许，工具继续执行", async () => {
+    const session = new Session()
+    const setup = await mount(twoRoundSend(), session, new ToolRegistry([needsApproval]))
+    await submitAndWait(setup, "帮我跑一下")
+
+    await act(async () => {
+      setup.mockInput.pressKey("y")
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    })
+    await setup.flush()
+
+    expect(session.buildContext().some((m) => m.content === "已执行")).toBe(true)
+    expect(setup.captureCharFrame()).toContain("结束")
     await setup.dispose()
   })
 })

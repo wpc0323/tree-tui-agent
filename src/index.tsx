@@ -10,6 +10,8 @@ const SYSTEM_PROMPT = [
   "你是一个运行在终端里的编程助手。",
   "回答简洁，必要时给出可直接执行的命令。",
   "需要看文件时调用 read_file，不要猜测文件内容。",
+  "需要执行命令时调用 run_command。",
+  `当前平台：${process.platform}。命令由 ${process.platform === "win32" ? "cmd.exe" : "/bin/sh"} 执行，请使用该平台原生的命令语法，不要假定 Unix 工具存在。`,
 ].join("")
 
 async function main(): Promise<void> {

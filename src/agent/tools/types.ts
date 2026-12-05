@@ -1,8 +1,21 @@
 import type { ToolCall, ToolMessage } from "../../core/types"
 
+export interface ConfirmRequest {
+  kind: "command"
+  /** 展示给用户的一句话 */
+  title: string
+  /** 补充信息，例如工作目录、影响范围 */
+  detail?: string
+}
+
 export interface ToolContext {
   /** 工作目录。所有路径解析都必须经沙箱校验，不得越出此地 */
   root: string
+  /**
+   * 执行前向用户申请确认。未提供时按「拒绝」处理——
+   * 危险操作的默认值必须是拒绝，不能因为忘了接线就默默放行。
+   */
+  approve?: (request: ConfirmRequest) => Promise<boolean>
 }
 
 /** OpenAI 的 function 工具声明形状，直接塞进请求体的 tools 字段 */

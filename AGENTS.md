@@ -70,7 +70,7 @@ tree-tui-agent/
 │   │   ├── llm.ts        # OpenAI 兼容客户端 + 流式解析
 │   │   ├── loop.ts       # tool_calls 循环与轮数上限
 │   │   ├── sandbox.ts    # 路径沙箱：语法层 / 字面层 / realpath 层三重校验
-│   │   └── tools/        # types(注册表) / read（后续 shell、write）
+│   │   └── tools/        # types(注册表) / read / shell（后续 write）
 │   ├── snapshot/
 │   │   ├── store.ts      # 独立 GIT_DIR 的 git 封装
 │   │   ├── manifest.ts   # 清单对齐（多删少补）
@@ -119,7 +119,8 @@ tree-tui-agent/
 
 **测试范围**：
 
-- **必须写测试**：`core/` 的树操作与上下文重建、`snapshot/manifest` 的对齐算法、切换幂等性（属性测试）、沙箱的越界与软链场景
+- **必须写测试**：`core/` 的树操作与上下文重建、`snapshot/manifest` 的对齐算法、切换幂等性（属性测试）、沙箱的越界与软链场景、确认被拒绝时命令确实没跑
+- **碰子进程的测试必须自带时间上限**：超时用例要断言「实际耗时小于阈值」，否则进程杀不干净时测试会挂住而不是失败
 - **架构约束也要写成测试**：`tests/architecture.test.ts` 会检查「core 不引渲染库」「工具必须走 sandbox」「ui 不直接读文件」。规则只写在文档里会被忘掉，写成断言才能在提交前拦住。
 - **可以只人工验证**：UI 的视觉排布、颜色、键位手感
 - **不要做**：终端像素级快照测试——主题/字体/尺寸一变就红，维护成本高于收益
@@ -203,6 +204,7 @@ tree-tui-agent/
 - **模型名以端点返回的报错为准，不要信文档写法**。DeepSeek 的模型 ID 实际是 `deepseek-flash` / `deepseek-v4-pro`；写 `deepseek-v4.1-flash` 会收到 400，且报错里会直接列出它接受的名字。遇到 400 先读服务端的 `error.message`，再猜。
 - **界面测试必须把交互包进 `act`**。`testRender` 会开启 `IS_REACT_ACT_ENVIRONMENT`，`act` 之外发生的状态更新会被 React 丢弃——现象是「模型已返回、界面不刷新」，很容易误判成渲染 bug。
 - **输入框提交后要手动清空**。`InputRenderable` 不自动清空 value，不清的话下一轮会把上一轮的文字接在前面。
+- **杀进程要连子进程一起杀**。Windows 上 `proc.kill()` 只结束外层 `cmd.exe`，子进程仍持有管道，读取会一直挂住——必须 `taskkill /t /f`；POSIX 用独立进程组 `kill(-pid)`。
 - **DeepSeek 默认开启思考模式**。实测「1+1=?」的 29 个输出 token 全是 `reasoning_tokens`，响应里还会多一个 `reasoning_content`。agent 每轮都调模型，不关掉就是每轮多付一份推理成本。`.env` 里设 `OPENAI_THINKING=disabled`；该字段不要回传给服务端，也不要塞进下一次请求的 `messages`。
 
 ---
