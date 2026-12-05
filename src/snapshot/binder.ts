@@ -70,4 +70,14 @@ export class SnapshotBinder {
   has(nodeId: string): boolean {
     return this.#captured.has(nodeId)
   }
+
+  /** 当前全部绑定，供持久化保存 */
+  bindings(): ReadonlyMap<string, string> {
+    return this.#captured
+  }
+
+  /** 启动时把上次存下的绑定装回来，否则重启后切换分支不会回退文件 */
+  hydrate(bindings: ReadonlyMap<string, string>): void {
+    for (const [nodeId, tree] of bindings) this.#captured.set(nodeId, tree)
+  }
 }

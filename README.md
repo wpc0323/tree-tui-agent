@@ -97,8 +97,12 @@ tree-tui-agent
 
 同 `id` 覆盖内置规则，新 `id` 追加；`enabled: false` 只关掉风险标注，**确认框仍然会出现**。规则只支持正则，不支持脚本或自然语言——判定必须是确定的。
 
-<!-- 待补：会话数据与快照存放在 %LOCALAPPDATA%\tree-tui-agent\
-     快照忽略规则：跟随项目 .gitignore，另加固 .git/ node_modules/ .venv/ __pycache__/ -->
+会话与文件快照存放在用户数据目录，不在项目内：
+
+- Windows：`%LOCALAPPDATA%\tree-tui-agent\`
+- 其他平台：`~/.config/tree-tui-agent/`
+
+其中 `sessions.db` 是会话树（重启后继续），`repos/` 是每个项目的快照仓库。快照只收录项目 `.gitignore` 之外的文件，另会跳过 `.git/`、`node_modules/`、`.venv/`、`dist/` 等目录——**依赖不会被回退**，切换分支后 `node_modules` 保持原样。
 
 ---
 

@@ -27,7 +27,14 @@ export interface AppProps {
   summarize?: TurnSummarize
   /** 文件快照绑定器；不传则切换分支时不动磁盘 */
   snapshots?: SnapshotBinder
+  /** 持久化；不传则只在内存里活着，关掉即丢 */
+  persistence?: Persistence
   systemPrompt?: string
+}
+
+/** 每次会话变化后落库。同步接口，SQLite 写入足够快，不值得为它引入异步一致性 */
+export interface Persistence {
+  save(session: Session): void
 }
 
 type Focus = "composer" | "tree"
@@ -66,6 +73,7 @@ export function App({
   contextLimitTokens,
   summarize,
   snapshots,
+  persistence,
   systemPrompt,
 }: AppProps) {
   const [, bump] = useReducer((n: number) => n + 1, 0)
@@ -80,6 +88,11 @@ export function App({
   const busyRef = useRef(false)
 
   const rows = buildTreeRows(session, collapsed)
+
+  const touch = useCallback(() => {
+    bump()
+    persistence?.save(session)
+  }, [persistence, session])
 
   /** 切到某个 leaf 后，把它沿途的祖先都展开，否则会「切到看不见的节点」 */
   const expandToLeaf = useCallback(() => {
@@ -121,7 +134,7 @@ export function App({
 
     session.append({ role: "user", content: text })
     expandToLeaf()
-    bump()
+    touch()
 
     const context: ToolContext = { root: workspaceRoot, approve, risk }
 
@@ -132,7 +145,7 @@ export function App({
         tools,
         context,
         systemPrompt,
-        onUpdate: bump,
+        onUpdate: touch,
         contextLimitTokens,
         summarize,
       })
@@ -152,7 +165,7 @@ export function App({
       busyRef.current = false
       setBusy(false)
       expandToLeaf()
-      bump()
+      touch()
     }
   }
 
@@ -193,9 +206,9 @@ export function App({
       setSelectedId(session.leafId)
       setFocus("composer")
       expandToLeaf()
-      bump()
+      touch()
     },
-    [session, expandToLeaf, snapshots],
+    [session, expandToLeaf, snapshots, touch],
   )
 
   const moveSelection = useCallback(

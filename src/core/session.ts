@@ -30,6 +30,16 @@ export interface PathItem {
   kind: "message" | "compaction"
 }
 
+export interface SerializedNode {
+  id: string
+  parentId: string | null
+  kind: "message" | "compaction"
+  message?: ChatMessage
+  summary?: string
+  coveredCount?: number
+  createdAt: number
+}
+
 export interface SessionOptions {
   generateId?: () => string
   now?: () => number
@@ -189,6 +199,72 @@ export class Session {
       items.push({ id: node.id, kind: "message", message: node.message })
     }
     return items.reverse()
+  }
+
+  /** 序列化为可存库的扁平结构，顺序即创建顺序 */
+  serialize(): SerializedNode[] {
+    return this.allNodes().map((node) =>
+      node.kind === "compaction"
+        ? {
+            id: node.id,
+            parentId: node.parentId,
+            kind: "compaction" as const,
+            summary: node.summary,
+            coveredCount: node.coveredCount,
+            createdAt: node.createdAt,
+          }
+        : {
+            id: node.id,
+            parentId: node.parentId,
+            kind: "message" as const,
+            message: node.message,
+            createdAt: node.createdAt,
+          },
+    )
+  }
+
+  /**
+   * 从扁平结构重建会话。
+   * 传入的 rows 必须按创建顺序排列——子节点序遍历依赖父子插入先后，
+   * 顺序错了会让「同一父节点下的回答顺序」颠倒。
+   */
+  static restore(rows: SerializedNode[], leafId: string | null): Session {
+    const session = new Session()
+
+    for (const row of rows) {
+      if (row.parentId !== null && !session.#nodes.has(row.parentId)) {
+        throw new SessionError(
+          `无法恢复节点 ${row.id}：父节点 ${row.parentId} 尚未恢复，数据顺序有误。`,
+        )
+      }
+      let node: SessionNode
+      if (row.kind === "compaction") {
+        node = Object.freeze({
+          kind: "compaction",
+          id: row.id,
+          parentId: row.parentId,
+          summary: row.summary ?? "",
+          coveredCount: row.coveredCount ?? 0,
+          createdAt: row.createdAt,
+        })
+      } else {
+        const fallback: ChatMessage = { role: "user", content: "" }
+        node = Object.freeze({
+          kind: "message",
+          id: row.id,
+          parentId: row.parentId,
+          message: row.message ?? fallback,
+          createdAt: row.createdAt,
+        })
+      }
+      session.#register(node)
+    }
+
+    if (leafId !== null && !session.#nodes.has(leafId)) {
+      throw new SessionError(`恢复失败：leaf 指向不存在的节点 ${leafId}`)
+    }
+    session.#leafId = leafId
+    return session
   }
 
   #walkAndCollapse(): ChatMessage[] {

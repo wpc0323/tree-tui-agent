@@ -8,7 +8,8 @@ import { ConfigError, loadConfig } from "./config"
 import { Session } from "./core/session"
 import { SnapshotBinder } from "./snapshot/binder"
 import { openSnapshotStore } from "./snapshot/store"
-import { configFile } from "./storage/paths"
+import { openPersistence } from "./storage/db"
+import { configFile, sessionsFile } from "./storage/paths"
 
 const SUMMARY_PROMPT = [
   "把下面的对话压缩成中文要点，供后续对话继续使用。",
@@ -50,13 +51,29 @@ async function main(): Promise<void> {
 
   const renderer = await createCliRenderer({ exitOnCtrlC: true, targetFps: 30 })
   const root = createRoot(renderer)
-  const session = new Session()
+
+  // 先把上次的会话读回来，再建快照绑定（绑定要按恢复后的节点树装回）
+  let persistence: Awaited<ReturnType<typeof openPersistence>> | undefined
+  let session = new Session()
+  try {
+    persistence = await openPersistence(sessionsFile(), process.cwd())
+    const restored = persistence.load()
+    if (restored) session = restored.session
+  } catch (error) {
+    console.error(
+      `读取历史会话失败，本次从空白开始：${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
 
   // 快照不可用（没装 git、目录不可写）时降级为「切换分支不动文件」，并说清原因
   let snapshots: SnapshotBinder | undefined
   try {
     const store = await openSnapshotStore({ root: process.cwd() })
     snapshots = new SnapshotBinder(store, session)
+    if (persistence) {
+      const restored = persistence.load()
+      if (restored) snapshots.hydrate(restored.snapshots)
+    }
   } catch (error) {
     console.error(
       `文件快照不可用，切换分支时不会回退文件：${error instanceof Error ? error.message : String(error)}`,
@@ -72,6 +89,13 @@ async function main(): Promise<void> {
       risk={risk}
       contextLimitTokens={config.contextLimitTokens}
       snapshots={snapshots}
+      persistence={
+        persistence && snapshots
+          ? { save: (current) => persistence.save(current, snapshots.bindings()) }
+          : persistence
+            ? { save: (current) => persistence.save(current) }
+            : undefined
+      }
       summarize={async (transcript) => {
         const result = await chat(config, [
           { role: "system", content: SUMMARY_PROMPT },
