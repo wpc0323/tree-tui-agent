@@ -1,0 +1,206 @@
+# AGENTS.md
+
+> 给 AI 编码代理和新加入者的项目说明书。每次动手前先读这一份。
+> 决策的来龙去脉在 `docs/decisions.md`，本文只写「现在是什么、必须遵守什么」。
+> 标 `待实现期补` 的部分，等项目跑起来再填。
+
+---
+
+## 1. 项目是什么
+
+**tree-tui-agent** —— 跑在终端里的 AI agent，对话历史是**可分支的树**，每个节点绑定当时的**文件状态**；切换分支时上下文与磁盘一起回退。
+
+- **目标用户**：需要在一个问题上反复试错、又要能随时退回某个「岔路口」重来的开发者
+- **当前阶段**：脚手架。仓库里只有文档，代码未开始
+- **核心目标**（按重要性）：
+  1. 会话树：任意节点分叉、切换，同一提问的多条回答作为兄弟节点并存
+  2. 文件状态随节点回退：切回旧节点后，模型看到的上下文和磁盘上的文件必须一致
+  3. 一条命令安装，用户不需要预装运行时
+
+**非目标**：
+
+- 不做 Web / GUI 界面
+- 不做多用户、云端同步、账号体系
+- 不做模型训练或微调
+
+---
+
+## 2. 用了哪些技术
+
+| 项 | 选择 | 备注 |
+| --- | --- | --- |
+| 语言 | **TypeScript**（strict） | 不允许 `any`，除非在注释里写明理由 |
+| 运行时 / 包管理 / 打包 | **Bun** | `bun install` / `bun run` / `bun build --compile` |
+| 界面库 | **OpenTUI** + React 渲染器 | 版本必须锁死，见本节末尾风险 |
+| 布局 | OpenTUI 的 flexbox style | 不引入 CSS 框架 |
+| Lint / 格式化 | **Biome** | 一个工具顶掉 eslint + prettier |
+| 测试 | **Vitest** | 含属性测试 |
+| 存储 | **`bun:sqlite`**（会话树）+ 独立 git 仓库（文件快照） | 不引第三方 ORM |
+| Agent 消息格式 | **OpenAI Chat Completions** | 见 §5 |
+
+**选型理由（只写非显然的）**：
+
+- **TypeScript 而非 Python**：本项目 60% 的复杂度在「父子关系、leaf 指针、快照清单对账」这类状态不变量上，类型系统能在编译期抓住一整类错误；公开分发靠 npm/Bun 一条命令，不要求用户装运行时。Python + textual 方案曾被评估并废弃，原因见 D11。
+- **OpenTUI 而非 Ink**：Ink 只有约 18 个组件、没有多栏容器与焦点管理，Claude Code 是 fork 了 Ink 自己重写渲染层才做出界面的。OpenTUI 提供 `ScrollBox`（含视口裁剪）、`Diff`、`Markdown`、`Code`、`Input`/`Textarea` 和嵌入式终端，正好覆盖本项目需要的三栏。
+- **Bun 而非 Node**：内建 `bun:sqlite` 与 `Bun.spawn`，省掉两个依赖；`bun build --compile` 能直接产单文件二进制，这是 D17 的分发前提。
+
+**已知风险**：OpenTUI 仍在 v0.x，API 会变。因此 UI 层必须是薄适配层——`core/` 与 `snapshot/` 不得感知渲染库的存在，换渲染方案时只改 `ui/`。
+
+---
+
+## 3. 目录结构
+
+```
+tree-tui-agent/
+├── src/
+│   ├── index.ts          # 入口：命令行参数、启动
+│   ├── app.tsx           # 根组件：装配树栏 / 对话栏 / 输入框
+│   ├── ui/               # 只负责呈现，不含业务规则
+│   │   ├── tree-pane.tsx # 会话树视图（折叠、高亮 leaf、切分支）
+│   │   ├── chat-pane.tsx # 消息渲染（Markdown / Code / 流式）
+│   │   ├── diff-pane.tsx # 当前节点改了哪些文件（用 Diff 组件）
+│   │   ├── composer.tsx  # 输入框
+│   │   └── keymap.ts     # 键位集中定义
+│   ├── core/             # 纯逻辑，不 import ui、不 import 渲染库
+│   │   ├── session.ts    # 节点树、leaf 指针、上下文重建
+│   │   ├── types.ts      # Message / Node / Snapshot 类型
+│   │   └── invariants.ts # 不变量断言（单父、无环、幂等）
+│   ├── agent/
+│   │   ├── llm.ts        # OpenAI 兼容客户端 + 流式解析
+│   │   ├── loop.ts       # tool_calls 循环
+│   │   └── tools/        # shell / read / write / list
+│   ├── snapshot/
+│   │   ├── store.ts      # 独立 GIT_DIR 的 git 封装
+│   │   ├── manifest.ts   # 清单对齐（多删少补）
+│   │   ├── ignore.ts     # 忽略规则
+│   │   └── guard.ts      # dirty 检测、外部 mtime 比对
+│   └── storage/
+│       ├── db.ts         # bun:sqlite schema 与迁移
+│       └── paths.ts      # 用户数据目录定位
+├── tests/
+├── docs/decisions.md
+└── AGENTS.md
+```
+
+**去哪改什么**：
+
+| 要改的东西 | 位置 |
+| --- | --- |
+| 布局、配色、栏位划分 | `src/ui/` + `src/app.tsx` |
+| 键位（新增键位必须同步更新帮助面板） | `src/ui/keymap.ts` |
+| 分支/切换/上下文重建的规则 | `src/core/session.ts` |
+| 树的不变量与断言 | `src/core/invariants.ts` |
+| 新增一个工具 | `src/agent/tools/`，并在 `loop.ts` 注册 |
+| 模型接入、流式、重试 | `src/agent/llm.ts` |
+| 快照建立/恢复/忽略规则 | `src/snapshot/` |
+| 数据库表结构 | `src/storage/db.ts` |
+
+---
+
+## 4. 怎样运行、怎样测试
+
+> 环境尚未初始化（`package.json` 未创建），下列命令待首次 `bun init` 后生效。
+
+| 目的 | 命令 |
+| --- | --- |
+| 安装依赖 | `bun install` |
+| 开发运行 | `bun run dev` |
+| 直接跑入口 | `bun run src/index.ts` |
+| 类型检查 | `bun x tsc --noEmit` |
+| Lint + 格式化 | `bun x biome check --write` |
+| 跑全部测试 | `bun run test` |
+| 跑单个测试 | `bun x vitest run tests/session.test.ts` |
+| 打包单文件 | `bun build --compile src/index.ts --outfile dist/tree-tui-agent` |
+
+**提交前的最低要求**：`tsc --noEmit` 通过 + Biome 无报错 + 测试全绿。代理不得跳过，也不得在测试失败时代替用户宣称「已完成」。
+
+**测试范围**：
+
+- **必须写测试**：`core/` 的树操作与上下文重建、`snapshot/manifest` 的对齐算法、切换幂等性（属性测试）
+- **可以只人工验证**：UI 的视觉排布、颜色、键位手感
+- **不要做**：终端像素级快照测试——主题/字体/尺寸一变就红，维护成本高于收益
+
+---
+
+## 5. Agent 消息格式
+
+内部统一使用 OpenAI Chat Completions 的 `messages` 结构，不自定义平行体系。
+
+- 角色：`system` / `user` / `assistant` / `tool`
+- 工具调用：assistant 发起 `tool_calls`，结果以 `role: "tool"` + `tool_call_id` 回填，不另造字段名
+- 接入参数只有三项：`base_url`、`api_key`、`model`，指向任意 OpenAI 兼容端点
+- **节点只存自己那一条消息**，上下文按 `parent_id` 从 leaf 回溯到根重建；不存「当时的完整历史」
+- 额外信息（UI 状态、标签、渲染标记）不得塞进 `messages`，另放旁挂字段
+
+**原因**：消息结构一旦偏离规范，换供应商或换本地模型就得改数据结构与解析逻辑；而节点存全量历史会让分支互相污染，切换分支时无法保证「读不到兄弟分支」。
+
+---
+
+## 6. 文件状态快照（本项目最核心、最不许简化的部分）
+
+**机制**：每个节点绑一份「路径 → 内容 hash」的清单；内容按 hash 存在独立 git 仓库里，同内容全局只存一份。
+
+四条硬性实现要求：
+
+1. **独立仓库**：`--git-dir` 指向 `%LOCALAPPDATA%\tree-tui-agent\repos\<project-id>`，`--work-tree` 指向项目根。绝不操作项目自己的 `.git`。
+2. **每个持久化快照必须写 ref**（`refs/nodes/<node-id>`）。`git stash create` 之类返回的是悬空 commit，没有 ref 会被 `git gc` 回收，数据静默丢失。
+3. **恢复是对齐清单，不是打补丁**：让磁盘文件集合等于目标清单，多删少补。`git stash apply` 只恢复已知改动、不删除之后新建的文件，用它会导致切回旧分支后残留新文件。
+4. **切换幂等**：A→B→A 之后磁盘与首次在 A 时逐字节一致。用随机切换序列的属性测试验证。
+
+切换前的三道防线：
+
+| 防线 | 做法 | 防的是 |
+| --- | --- | --- |
+| 外部改动检测 | 比对受管文件的外部 mtime，有变化先提示 | 编辑器里未保存的旧缓冲区覆盖回滚结果 |
+| 自动快照 | 把当前工作区状态挂到当前节点（不弹窗） | 未保存改动因切换而丢失 |
+| 界面明示 | 标注「代码已回滚，依赖未回滚」 | 用户以为完整回滚，实际 `node_modules` 未动 |
+
+**快照触发时机**：只在工具或命令**确实修改了文件**时才落快照；无变更的节点标记「沿用最近祖先清单」，不新建对象。
+
+---
+
+## 7. 硬性约束
+
+以下几条没有例外，也不要因为「看起来合理」就放宽。
+
+| 约束 | 原因 |
+| --- | --- |
+| **API key 不得写进代码** | key 进 git 历史就清不干净；仓库公开或被 fork 即被盗刷额度；写死后换环境要改代码。唯一入口是环境变量或已 gitignore 的 `.env`。日志、堆栈、测试用例、示例配置的默认值同样不许出现。 |
+| **只做本次要求的改动** | 顺手重构会把改动埋进无关 diff，无法评审、无法单点回滚；引入未验证的变更，出问题分不清是谁引起的。需要额外改动时先说明并等确认。 |
+| **不要自行提交和推送** | 提交与推送是对外动作，只有你知道当前改动是否完整可交付。push 还会影响远端。代理最多给出建议的提交信息。 |
+| **不得在用户仓库上执行 git 写操作** | 快照用的是独立 `--git-dir`。对项目自己的 `.git` 执行 commit / stash / checkout / reset 会破坏用户工作流，属于严重越界。只读命令（`status`、`log`、`diff`）可以。 |
+| **不得把 `@opentui/*`、`react` 引入 `core/`、`snapshot/`** | 分层一旦破了，核心逻辑就再也无法脱离渲染库单测，也无法换渲染方案。 |
+
+**澄清**：约束三说的「提交」指对用户仓库的交付动作；§6 的自动快照写在私有仓库、只用于节点回退，与它不冲突。
+
+---
+
+## 8. 代理行为边界
+
+- **可自主做**：新增文件、改单个函数、补测试、按 Biome 的提示修格式
+- **必须先问**：增删依赖、改目录结构、改公开类型、改数据库 schema、升级被锁版本的 OpenTUI
+- **绝对禁止**：改 LICENSE、force push、提交密钥、删除用户数据目录、未跑通测试就宣布完成、跳过类型检查
+
+---
+
+## 9. 已知坑与设计决策（待实现期补）
+
+> 踩坑后**必须**写清「现象 → 根因 → 规避方式」，只写结论的没有价值。
+
+**有意为之、不要「优化」掉的设计**：
+
+- 节点只存单条消息，不存全量上下文 —— 这是分支互不可见的前提
+- 恢复走「删多余文件」而不是「叠加改动」 —— 前者幂等，后者会累积残留
+- 快照忽略 `node_modules`、`.venv` 等目录 —— 目的是控制体积，代价是回滚不完整，已在界面明示
+
+（实现期发现的新坑追加到这里）
+
+---
+
+## 10. 参考
+
+- 仓库：https://github.com/wpc0323/tree-tui-agent
+- 决策记录：`docs/decisions.md`（含同类工具对比、pi-mono 源码考察）
+- 许可证：MIT
+- 设计参考：[elia](https://github.com/darrenburns/elia)（Apache-2.0，Python，消息树的数据模型可借鉴）、[pi-mono](https://github.com/gab-e-ai/pi-mono)（`/tree` 的交互设计、`git stash create` 技巧）、[OpenTUI 文档](https://opentui.com/docs)
+- **许可红线**：[toad](https://batrachian.ai) 是 AGPL-3.0，抄其源码会给本项目带上传染性义务，禁止复制

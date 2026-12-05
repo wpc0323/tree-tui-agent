@@ -1,0 +1,23 @@
+# 依赖与产物
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+
+# 密钥与本地配置（.env 绝不入库）
+.env
+.env.*
+!.env.example
+
+# 本程序自身的会话数据 / 快照（仅当落在项目内时）
+.tree-tui-agent/
+
+# 日志
+*.log
+
+# 系统与编辑器
+Thumbs.db
+.DS_Store
+.idea/
+
+# 注意：bun.lock 必须入库，不要忽略
