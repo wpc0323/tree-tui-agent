@@ -150,7 +150,7 @@ describe("分支切换时回退文件状态", () => {
 
     await waitForFile(root, "src/app.ts", "第一版")
     expect(await read(root, "src/app.ts")).toBe("第一版")
-    expect(setup.captureCharFrame()).toContain("文件已回退到该节点")
+    expect(setup.captureCharFrame()).toContain("文件已回退")
     await setup.dispose()
   })
 
@@ -235,7 +235,7 @@ describe("分支切换时回退文件状态", () => {
     await press(setup, session, "RETURN")
 
     expect(await read(root, "src/app.ts")).toBe("磁盘原样")
-    expect(setup.captureCharFrame()).toContain("没有文件快照")
+    expect(setup.captureCharFrame()).toContain("该节点无快照")
     await setup.dispose()
   })
 })

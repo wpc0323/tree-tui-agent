@@ -61,7 +61,7 @@ describe("全屏会话树", () => {
     const frame = setup.captureCharFrame()
     expect(frame).toContain("会话树")
     expect(frame).not.toContain("对话")
-    expect(frame).toContain("Ctrl+B 返回")
+    expect(frame).toContain("^B 返回")
     await setup.dispose()
   })
 

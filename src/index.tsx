@@ -60,12 +60,18 @@ async function main(): Promise<void> {
   const renderer = await createCliRenderer({ exitOnCtrlC: true, targetFps: 30 })
   const root = createRoot(renderer)
 
-  // 先把上次的会话读回来，再建快照绑定（绑定要按恢复后的节点树装回）
+  const workspace = process.cwd()
+
+  // 一个工作区可以有多条会话；启动时装最近一条，没有就建一条
   let persistence: Awaited<ReturnType<typeof openPersistence>> | undefined
+  let sessionId: string | undefined
   let session = new Session()
+  let restored: { session: Session; snapshots: Map<string, string> } | null = null
+
   try {
-    persistence = await openPersistence(sessionsFile(), process.cwd())
-    const restored = persistence.load()
+    persistence = await openPersistence(sessionsFile())
+    sessionId = persistence.latestSessionId(workspace) ?? persistence.createSession(workspace)
+    restored = persistence.load(sessionId)
     if (restored) session = restored.session
   } catch (error) {
     console.error(
@@ -74,57 +80,93 @@ async function main(): Promise<void> {
   }
 
   // 快照不可用（没装 git、目录不可写）时降级为「切换分支不动文件」，并说清原因
-  let snapshots: SnapshotBinder | undefined
+  let store: Awaited<ReturnType<typeof openSnapshotStore>> | undefined
   try {
-    const store = await openSnapshotStore({ root: process.cwd() })
-    snapshots = new SnapshotBinder(store, session)
-    if (persistence) {
-      const restored = persistence.load()
-      if (restored) snapshots.hydrate(restored.snapshots)
-    }
+    store = await openSnapshotStore({ root: workspace })
   } catch (error) {
     console.error(
       `文件快照不可用，切换分支时不会回退文件：${error instanceof Error ? error.message : String(error)}`,
     )
   }
 
-  root.render(
-    <App
-      session={session}
-      systemPrompt={SYSTEM_PROMPT}
-      tools={createToolRegistry()}
-      workspaceRoot={process.cwd()}
-      risk={risk}
-      contextLimitTokens={client.config.contextLimitTokens}
-      snapshots={snapshots}
-      persistence={
-        persistence && snapshots
-          ? { save: (current) => persistence.save(current, snapshots.bindings()) }
-          : persistence
-            ? { save: (current) => persistence.save(current) }
+  let snapshots = store ? new SnapshotBinder(store, session) : undefined
+  if (snapshots && restored) snapshots.hydrate(restored.snapshots)
+
+  const renderApp = () => {
+    root.render(
+      <App
+        key={sessionId ?? "blank"}
+        session={session}
+        systemPrompt={SYSTEM_PROMPT}
+        tools={createToolRegistry()}
+        workspaceRoot={workspace}
+        risk={risk}
+        contextLimitTokens={client.config.contextLimitTokens}
+        snapshots={snapshots}
+        persistence={
+          persistence && sessionId
+            ? {
+                save: (current) =>
+                  persistence.save(sessionId as string, current, snapshots?.bindings()),
+              }
             : undefined
-      }
-      settings={{
-        baseUrl: client.config.baseUrl,
-        apiKey: client.config.apiKey,
-        model: client.config.model,
-      }}
-      listModels={() => client.listModels()}
-      onSaveSettings={async (next) => {
-        const merged: SettingsFile = {
-          baseUrl: next.baseUrl.trim(),
-          apiKey: next.apiKey.trim(),
-          model: next.model.trim(),
         }
-        await fs.mkdir(path.dirname(settingsPath), { recursive: true })
-        await fs.writeFile(settingsPath, `${JSON.stringify(merged, null, 2)}\n`, "utf8")
-        // 热切换：后面的请求直接用新客户端，无需重启
-        client = createChatClient(applySettings(config, merged))
-      }}
-      summarize={(transcript) => client.summarize(transcript)}
-      send={(messages, tools) => client.send(messages, tools)}
-    />,
-  )
+        sessions={persistence?.listSessions(workspace) ?? []}
+        activeSessionId={sessionId}
+        onSwitchSession={(id) => {
+          if (!persistence || id === sessionId) return
+          try {
+            // 先把当前会话落盘，再换一棵树
+            persistence.save(sessionId as string, session, snapshots?.bindings())
+            const loaded = persistence.load(id)
+            if (!loaded) return
+            session = loaded.session
+            snapshots = store ? new SnapshotBinder(store, session) : undefined
+            snapshots?.hydrate(loaded.snapshots)
+            sessionId = id
+            // 切会话也把磁盘对齐到该会话当时的文件状态（没有快照则不动）
+            void snapshots?.restoreFor(session.currentUserNode()).catch(() => {})
+            renderApp()
+          } catch (error) {
+            console.error(`切换会话失败：${error instanceof Error ? error.message : String(error)}`)
+          }
+        }}
+        onCreateSession={() => {
+          if (!persistence) return
+          try {
+            persistence.save(sessionId as string, session, snapshots?.bindings())
+            sessionId = persistence.createSession(workspace)
+            session = new Session()
+            snapshots = store ? new SnapshotBinder(store, session) : undefined
+            renderApp()
+          } catch (error) {
+            console.error(`新建会话失败：${error instanceof Error ? error.message : String(error)}`)
+          }
+        }}
+        settings={{
+          baseUrl: client.config.baseUrl,
+          apiKey: client.config.apiKey,
+          model: client.config.model,
+        }}
+        listModels={() => client.listModels()}
+        onSaveSettings={async (next) => {
+          const merged: SettingsFile = {
+            baseUrl: next.baseUrl.trim(),
+            apiKey: next.apiKey.trim(),
+            model: next.model.trim(),
+          }
+          await fs.mkdir(path.dirname(settingsPath), { recursive: true })
+          await fs.writeFile(settingsPath, `${JSON.stringify(merged, null, 2)}\n`, "utf8")
+          // 热切换：后面的请求直接用新客户端，无需重启
+          client = createChatClient(applySettings(config, merged))
+        }}
+        summarize={(transcript) => client.summarize(transcript)}
+        send={(messages, tools) => client.send(messages, tools)}
+      />,
+    )
+  }
+
+  renderApp()
 }
 
 await main()

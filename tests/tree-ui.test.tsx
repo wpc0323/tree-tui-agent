@@ -62,12 +62,12 @@ describe("焦点切换", () => {
     const { session } = twoRounds()
     const setup = await mount(fakeSend().send, session)
 
-    expect(setup.captureCharFrame()).toContain("Ctrl+B 会话树")
+    expect(setup.captureCharFrame()).toContain("^B 树")
     await press(setup, "b", { ctrl: true })
-    expect(setup.captureCharFrame()).toContain("e 编辑重发")
+    expect(setup.captureCharFrame()).toContain("e 编辑")
 
     await press(setup, "b", { ctrl: true })
-    expect(setup.captureCharFrame()).toContain("Ctrl+B 会话树")
+    expect(setup.captureCharFrame()).toContain("^B 树")
     await setup.dispose()
   })
 })
@@ -122,7 +122,7 @@ describe("树内导航", () => {
 })
 
 describe("分叉", () => {
-  it("e 编辑重发：原文回到输入框，发送后产生同级分支", async () => {
+  it("e 编辑：原文回到输入框，发送后产生同级分支", async () => {
     const { session, ids } = twoRounds()
     const { send, received } = fakeSend("新的回答")
     const setup = await mount(send, session)

@@ -7,10 +7,12 @@ import { runTurn, type TurnSend, type TurnSummarize } from "./agent/loop"
 import type { ConfirmRequest, ToolContext, ToolRegistry } from "./agent/tools/types"
 import type { Session } from "./core/session"
 import type { SnapshotBinder } from "./snapshot/binder"
+import type { SessionSummary } from "./storage/db"
 import type { ModelSettingsInput } from "./storage/settings"
 import { ChatPane } from "./ui/chat-pane"
 import { Composer } from "./ui/composer"
 import { HINTS } from "./ui/keymap"
+import { SessionList } from "./ui/session-list"
 import { SettingsPanel } from "./ui/settings-panel"
 import { buildTreeRows, currentUserNodeId, pathIdsOf, type TreeRow } from "./ui/tree-rows"
 import { TreeView } from "./ui/tree-view"
@@ -38,6 +40,11 @@ export interface AppProps {
   onSaveSettings?: (next: ModelSettingsInput) => Promise<void>
   /** 拉取端点支持的模型名；不传则不显示候选列表 */
   listModels?: () => Promise<string[]>
+  /** 该工作区的会话列表与当前会话 id；不传则不显示会话切换 */
+  sessions?: SessionSummary[]
+  activeSessionId?: string
+  onSwitchSession?: (id: string) => void
+  onCreateSession?: () => void
   systemPrompt?: string
 }
 
@@ -104,6 +111,10 @@ export function App({
   settings,
   onSaveSettings,
   listModels,
+  sessions,
+  activeSessionId,
+  onSwitchSession,
+  onCreateSession,
   systemPrompt,
 }: AppProps) {
   const [, bump] = useReducer((n: number) => n + 1, 0)
@@ -117,6 +128,7 @@ export function App({
   const [notice, setNotice] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [treeFullscreen, setTreeFullscreen] = useState(false)
+  const [sessionListOpen, setSessionListOpen] = useState(false)
   const [models, setModels] = useState<string[]>([])
   const [modelsError, setModelsError] = useState<string | null>(null)
   const [usage, setUsage] = useState<UsageTotals>({
@@ -136,8 +148,16 @@ export function App({
    * useKeyboard 的订阅时机与重渲染不同步，直接读闭包会拿到上一帧的值
    * （典型症状：全屏后第二次 Enter 仍被当成「进入全屏」）。
    */
-  const live = useRef({ confirm, settingsOpen, treeFullscreen, focus, selectedId, rows })
-  live.current = { confirm, settingsOpen, treeFullscreen, focus, selectedId, rows }
+  const live = useRef({
+    confirm,
+    settingsOpen,
+    sessionListOpen,
+    treeFullscreen,
+    focus,
+    selectedId,
+    rows,
+  })
+  live.current = { confirm, settingsOpen, sessionListOpen, treeFullscreen, focus, selectedId, rows }
 
   const touch = useCallback(() => {
     bump()
@@ -249,7 +269,7 @@ export function App({
       if (snapshots) {
         try {
           const outcome = await snapshots.captureLeaf()
-          if (outcome === "changed") setNotice("工作区改动已存入当前节点")
+          if (outcome === "changed") setNotice("改动已存入当前节点")
         } catch (cause) {
           setError(`保存文件快照失败：${cause instanceof Error ? cause.message : String(cause)}`)
         }
@@ -279,9 +299,7 @@ export function App({
           // 防线一：先把当前工作区存下来，切走时不丢改动
           await snapshots.captureLeaf()
           const outcome = await snapshots.restoreFor(targetId)
-          setNotice(
-            outcome === "restored" ? "文件已回退到该节点" : "该节点没有文件快照，磁盘未改动",
-          )
+          setNotice(outcome === "restored" ? "文件已回退到该节点" : "该节点无快照，磁盘未改")
         } catch (cause) {
           setError(`切换分支失败：${cause instanceof Error ? cause.message : String(cause)}`)
           setBusy(false)
@@ -343,7 +361,12 @@ export function App({
       return
     }
 
-    if (state.settingsOpen) return
+    if (state.settingsOpen || state.sessionListOpen) return
+
+    if (key.ctrl && name === "l") {
+      if (onSwitchSession || onCreateSession) setSessionListOpen(true)
+      return
+    }
 
     if (key.ctrl && name === "b") {
       if (state.treeFullscreen) {
@@ -483,7 +506,21 @@ export function App({
         </box>
       ) : null}
 
-      {settingsOpen && settings ? (
+      {sessionListOpen && sessions && activeSessionId ? (
+        <SessionList
+          sessions={sessions}
+          activeId={activeSessionId}
+          onSwitch={(id) => {
+            setSessionListOpen(false)
+            onSwitchSession?.(id)
+          }}
+          onCreate={() => {
+            setSessionListOpen(false)
+            onCreateSession?.()
+          }}
+          onClose={() => setSessionListOpen(false)}
+        />
+      ) : settingsOpen && settings ? (
         <SettingsPanel
           initial={settings}
           models={models}

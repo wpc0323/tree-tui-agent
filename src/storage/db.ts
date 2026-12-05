@@ -4,20 +4,29 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { type SerializedNode, Session } from "../core/session"
 
+export interface SessionSummary {
+  id: string
+  title: string
+  updatedAt: number
+  createdAt: number
+  nodeCount: number
+}
+
+export interface LoadedSession {
+  session: Session
+  snapshots: Map<string, string>
+}
+
 /**
  * 会话持久化。
  *
- * 只做一件事：把会话树原样存下来、下次启动原样取回来。
- * 快照绑定也存，否则重启后「节点↔文件树」的关系断了，切换分支就不会回退文件。
+ * 一个工作区可以有**多条**会话：id 是随机生成的，靠 root 关联到项目。
+ * 节点与快照绑定都按 session_id 隔离，切会话等于换一棵树 + 一套快照。
  */
 export class SessionPersistence {
   readonly #db: Database
-  readonly #root: string
-  readonly #sessionId: string
 
-  constructor(file: string, root: string) {
-    this.#root = path.resolve(root)
-    this.#sessionId = createHash("sha256").update(this.#root).digest("hex").slice(0, 12)
+  constructor(file: string) {
     this.#db = new Database(file, { create: true })
     this.#migrate()
   }
@@ -27,10 +36,27 @@ export class SessionPersistence {
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY,
         root TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
         leaf_id TEXT,
+        created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
     `)
+
+    // 早期版本一个工作区只能有一条会话（id 由路径哈希得出），且没有 title / created_at
+    const columns = new Set(
+      (this.#db.query("PRAGMA table_info(sessions)").all() as { name: string }[]).map(
+        (row) => row.name,
+      ),
+    )
+    if (!columns.has("title")) {
+      this.#db.run("ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+    }
+    if (!columns.has("created_at")) {
+      this.#db.run("ALTER TABLE sessions ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0")
+      this.#db.run("UPDATE sessions SET created_at = updated_at WHERE created_at = 0")
+    }
+
     this.#db.run(`
       CREATE TABLE IF NOT EXISTS nodes (
         session_id TEXT NOT NULL,
@@ -51,25 +77,72 @@ export class SessionPersistence {
         PRIMARY KEY (session_id, node_id)
       );
     `)
+    this.#db.run("CREATE INDEX IF NOT EXISTS idx_sessions_root ON sessions(root, updated_at DESC)")
   }
 
-  /** 读回该项目最近一次会话；没有则返回 null */
-  load(): { session: Session; snapshots: Map<string, string> } | null {
+  /** 某个工作区下的全部会话，按最近使用排序 */
+  listSessions(root: string): SessionSummary[] {
+    const rows = this.#db
+      .query(
+        "SELECT s.id, s.title, s.created_at, s.updated_at, " +
+          "(SELECT COUNT(*) FROM nodes n WHERE n.session_id = s.id) AS node_count " +
+          "FROM sessions s WHERE s.root = ? ORDER BY s.updated_at DESC",
+      )
+      .all(path.resolve(root)) as {
+      id: string
+      title: string
+      created_at: number
+      updated_at: number
+      node_count: number
+    }[]
+
+    return rows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      nodeCount: row.node_count,
+    }))
+  }
+
+  /** 最近一次使用的会话 id；没有则 null */
+  latestSessionId(root: string): string | null {
     const row = this.#db
-      .query("SELECT leaf_id FROM sessions WHERE id = ?")
-      .get(this.#sessionId) as { leaf_id: string | null } | null
+      .query("SELECT id FROM sessions WHERE root = ? ORDER BY updated_at DESC LIMIT 1")
+      .get(path.resolve(root)) as { id: string } | null
+    return row?.id ?? null
+  }
+
+  createSession(root: string, title = ""): string {
+    const id = createHash("sha256")
+      .update(`${path.resolve(root)}:${Date.now()}:${Math.random()}`)
+      .digest("hex")
+      .slice(0, 16)
+    const now = Date.now()
+    this.#db
+      .query(
+        "INSERT INTO sessions (id, root, title, leaf_id, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, ?)",
+      )
+      .run(id, path.resolve(root), title, now, now)
+    return id
+  }
+
+  load(sessionId: string): LoadedSession | null {
+    const row = this.#db.query("SELECT leaf_id FROM sessions WHERE id = ?").get(sessionId) as {
+      leaf_id: string | null
+    } | null
     if (!row) return null
 
     const nodes = this.#db
       .query("SELECT payload FROM nodes WHERE session_id = ? ORDER BY seq ASC")
-      .all(this.#sessionId) as { payload: string }[]
+      .all(sessionId) as { payload: string }[]
 
     const serialized = nodes.map((item) => JSON.parse(item.payload) as SerializedNode)
     const session = Session.restore(serialized, row.leaf_id)
 
     const snapshotRows = this.#db
       .query("SELECT node_id, tree FROM snapshots WHERE session_id = ?")
-      .all(this.#sessionId) as { node_id: string; tree: string }[]
+      .all(sessionId) as { node_id: string; tree: string }[]
 
     return {
       session,
@@ -81,16 +154,21 @@ export class SessionPersistence {
    * 增量写：节点只增不改，用 upsert 而不是「先删后插」。
    * 每轮对话都会触发多次保存，全量重写会把节点表反复清空重建，长会话下开销可观。
    */
-  save(session: Session, snapshots: ReadonlyMap<string, string> = new Map()): void {
+  save(
+    sessionId: string,
+    session: Session,
+    snapshots: ReadonlyMap<string, string> = new Map(),
+  ): void {
     const rows = session.serialize()
+    const title = deriveTitle(session)
 
     const write = this.#db.transaction(() => {
       this.#db
         .query(
-          "INSERT INTO sessions (id, root, leaf_id, updated_at) VALUES (?, ?, ?, ?) " +
-            "ON CONFLICT(id) DO UPDATE SET leaf_id = excluded.leaf_id, updated_at = excluded.updated_at",
+          "UPDATE sessions SET leaf_id = ?, updated_at = ?, title = CASE WHEN title = '' THEN ? ELSE title END " +
+            "WHERE id = ?",
         )
-        .run(this.#sessionId, this.#root, session.leafId, Date.now())
+        .run(session.leafId, Date.now(), title, sessionId)
 
       const insert = this.#db.query(
         "INSERT INTO nodes (session_id, id, parent_id, kind, payload, created_at, seq) " +
@@ -100,7 +178,7 @@ export class SessionPersistence {
       )
       rows.forEach((row, index) => {
         insert.run(
-          this.#sessionId,
+          sessionId,
           row.id,
           row.parentId,
           row.kind,
@@ -114,9 +192,7 @@ export class SessionPersistence {
         "INSERT INTO snapshots (session_id, node_id, tree) VALUES (?, ?, ?) " +
           "ON CONFLICT(session_id, node_id) DO UPDATE SET tree = excluded.tree",
       )
-      for (const [nodeId, tree] of snapshots) {
-        insertSnapshot.run(this.#sessionId, nodeId, tree)
-      }
+      for (const [nodeId, tree] of snapshots) insertSnapshot.run(sessionId, nodeId, tree)
     })
 
     write()
@@ -127,7 +203,18 @@ export class SessionPersistence {
   }
 }
 
-export async function openPersistence(file: string, root: string): Promise<SessionPersistence> {
+/** 用第一条用户消息当标题，够区分「哪个会话」即可 */
+export function deriveTitle(session: Session, limit = 24): string {
+  for (const node of session.allNodes()) {
+    if (node.kind === "message" && node.message.role === "user") {
+      const flat = node.message.content.replace(/\s+/g, " ").trim()
+      if (flat) return flat.length > limit ? `${flat.slice(0, limit)}…` : flat
+    }
+  }
+  return ""
+}
+
+export async function openPersistence(file: string): Promise<SessionPersistence> {
   await fs.mkdir(path.dirname(file), { recursive: true })
-  return new SessionPersistence(file, root)
+  return new SessionPersistence(file)
 }

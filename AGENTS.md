@@ -87,6 +87,7 @@ tree-tui-agent/
 │   └── storage/
 │       ├── db.ts         # bun:sqlite：会话树与快照绑定的存取
 │       ├── settings.ts   # 界面改过的模型设置（优先于 .env）
+│       ├── session-groups.ts # 会话列表按日历日分组（纯函数）
 │       └── paths.ts      # 用户数据目录：配置、会话、快照
 ├── tests/
 ├── docs/decisions.md
@@ -133,6 +134,7 @@ tree-tui-agent/
 - **`Ctrl+M` 在终端里等同回车**（0x0D），不能用作快捷键。本项目用 `Ctrl+P` 开设置面板。
 - **单独按 ESC 在测试环境里不产生按键事件**，所以开关类操作必须再提供一个可靠键（设置面板同时支持 `Ctrl+P` 关闭）。
 - **全局按键处理器要读 ref，不要读闭包**：`useKeyboard` 的订阅与重渲染不同步，读闭包会拿到上一帧的 state（症状：全屏后第二次 Enter 仍被当成「进入全屏」）。本项目用 `live` ref 存最新 state。
+- **底部状态行只有一行**：键位提示 + 临时提示 + 用量挤在一起，任何一段变长都会折行（折行会把「文件已回退」拆成两行，还会挤掉错误提示）。文案必须控制长度，`^B` 这类缩写就是为此。
 - **滚动位置不能靠查布局**：组件刚挂载时 `viewport.height`、`scrollHeight` 都是 0，赋值会被钳到 0。改成由终端尺寸 + 行高算出目标值，并对「赋值没生效」做几次重试。
 - **树只画结构，正文按需展开**：`rowLine` 只管连接符与角色标签，`previewLine` 只在选中时渲染正文。正文塞进每一行会让深树无法阅读（截图中一行文本换行成两行，把结构挤没了）。
 - **危险识别的误报比漏报更伤**：误报会把用户训练成无脑按 y，警告随之失效。规则只匹配「命令位置」上的危险动词，`grep -r "rm -rf" docs` 必须判为安全。
@@ -194,7 +196,9 @@ tree-tui-agent/
 
 ## 5.2 会话持久化
 
-- 存 `%LOCALAPPDATA%\tree-tui-agent\sessions.db`（`bun:sqlite`），每项目一条会话，按工作区绝对路径的哈希区分
+- 存 `%LOCALAPPDATA%\tree-tui-agent\sessions.db`（`bun:sqlite`）；**一个工作区可有多条会话**，`sessions.root` 关联项目，节点与快照绑定按 `session_id` 隔离
+- 老库迁移：早期 `sessions` 表没有 `title` / `created_at`，用 `PRAGMA table_info` 判断后 `ALTER TABLE` 补列，旧会话保留不丢
+- 标题取第一条用户消息（截断 24 字）；已写入的标题不会被后续保存覆盖
 - 节点**只增不改**，保存用 upsert 而非「先删后插」：每轮对话会触发多次保存，全量重写等于反复清空重建
 - 快照绑定（nodeId → tree）也入库——否则重启后「节点↔文件树」的关系断了，切分支不会回退文件
 - `Session.restore` 要求 rows **按创建顺序**排列：子节点序遍历依赖插入先后，顺序错了「多回答并存」的次序会颠倒

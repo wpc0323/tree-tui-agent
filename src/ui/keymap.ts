@@ -6,6 +6,8 @@ export const KEYMAP = {
   focusTree: "ctrl+b",
   /** 打开模型设置面板（注意不要用 ctrl+m：终端里等同回车） */
   settings: "ctrl+p",
+  /** 打开会话列表 */
+  sessions: "ctrl+l",
   /** 提交输入内容 */
   submit: "return",
   /** 退出（由 renderer 的 exitOnCtrlC 处理，这里仅登记） */
@@ -25,8 +27,9 @@ export const KEYMAP = {
 } as const
 
 export const HINTS = {
-  composer: "Enter 发送 · Ctrl+B 会话树 · Ctrl+P 模型设置 · Ctrl+C 退出",
+  composer: "Enter 发送 · ^B 树 · ^L 会话 · ^P 模型 · ^C 退出",
   settings: "Tab 切换字段 · Enter 保存 · Esc 取消",
-  tree: "Enter 展开全屏 · ↑↓ 移动 · ←→ 折叠 · e 编辑重发 · Ctrl+B 返回",
-  treeFullscreen: "↑↓ 移动 · ←→ 折叠 · Enter 切换 · e 编辑重发 · Ctrl+B 返回",
+  sessions: "↑↓ 选择 · Enter 切换 · ^N 新建 · ^L 关闭",
+  tree: "Enter 全屏 · ↑↓ 移动 · ←→ 折叠 · e 编辑 · ^B 返回",
+  treeFullscreen: "↑↓ 移动 · ←→ 折叠 · Enter 切换 · e 编辑 · ^B 返回",
 } as const
