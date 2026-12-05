@@ -225,6 +225,24 @@ tree-tui-agent/
 - 规则是**声明式的**：`id / level / reason / target / pattern / flags`，只支持正则匹配，**不加载任何可执行内容**
 - 同 `id` 覆盖内置规则，新 `id` 追加；`enabled: false` 关闭提示但**保留确认**
 - 配置写错（JSON 破损、字段非法、正则编译失败）会直接启动失败并打印原因——静默降级会让人以为规则生效了
+- README 不再内嵌示例，格式以这里为准：
+
+```json
+{
+  "enabled": true,
+  "rules": [
+    {
+      "id": "no-touch-dist",
+      "level": "danger",
+      "reason": "不要改构建产物",
+      "target": "command",
+      "pattern": "(^|[;&|]|\\n)\\s*(rm|mv)\\s+[^\\n]*\\bdist\\b"
+    }
+  ]
+}
+```
+
+`target` 为 `command` 时 `pattern` 匹配命令文本，为 `write` 时匹配路径；`onlyWhenOverwriting: true` 让写入规则只在覆盖已有文件时生效。
 
 ---
 
