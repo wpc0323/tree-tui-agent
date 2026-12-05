@@ -77,10 +77,9 @@ tree-tui-agent/
 │   │   ├── risk-config.ts # 读取用户自定义风险规则并合并内置规则
 │   │   └── tools/        # types(注册表) / read / write / shell
 │   ├── snapshot/
-│   │   ├── store.ts      # 独立 GIT_DIR 的 git 封装
-│   │   ├── manifest.ts   # 清单对齐（多删少补）
-│   │   ├── ignore.ts     # 忽略规则
-│   │   └── guard.ts      # dirty 检测、外部 mtime 比对
+│   │   ├── git.ts        # plumbing 薄封装（add/write-tree/read-tree/update-ref）
+│   │   ├── store.ts      # 快照建立与对齐恢复（多删少补）
+│   │   ├── guard.ts      # 待实现：dirty 检测、外部 mtime 比对
 │   └── storage/
 │       ├── db.ts         # bun:sqlite schema 与迁移
 │       └── paths.ts      # 用户数据目录：配置、会话、快照
@@ -164,8 +163,8 @@ tree-tui-agent/
 四条硬性实现要求：
 
 1. **独立仓库**：`--git-dir` 指向 `%LOCALAPPDATA%\tree-tui-agent\repos\<project-id>`，`--work-tree` 指向项目根。绝不操作项目自己的 `.git`。
-2. **每个持久化快照必须写 ref**（`refs/nodes/<node-id>`）。`git stash create` 之类返回的是悬空 commit，没有 ref 会被 `git gc` 回收，数据静默丢失。
-3. **恢复是对齐清单，不是打补丁**：让磁盘文件集合等于目标清单，多删少补。`git stash apply` 只恢复已知改动、不删除之后新建的文件，用它会导致切回旧分支后残留新文件。
+2. **每个持久化快照必须写 ref**（`refs/nodes/<node-id>`）。`git stash create` 之类返回的是悬空 commit，没有 ref 会被 `git gc` 回收，数据静默丢失。本项目连 commit 都不建——ref 直接指向 `write-tree` 产出的 tree 对象，被 ref 引住就不会被回收。
+3. **恢复是对齐清单，不是打补丁**：让磁盘文件集合等于目标清单，多删少补。`git stash apply` 只恢复已知改动、不删除之后新建的文件，用它会导致切回旧分支后残留新文件。实现顺序：`add -A` 算出现状 → 删掉目标里没有的 → `read-tree -u --reset` 写回内容。
 4. **切换幂等**：A→B→A 之后磁盘与首次在 A 时逐字节一致。用随机切换序列的属性测试验证。
 
 切换前的三道防线：
