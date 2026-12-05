@@ -8,6 +8,11 @@ export interface Config {
   readonly apiKey: string
   readonly model: string
   readonly timeoutMs: number
+  /**
+   * 思考模式。未设置时不发送该字段——它是 DeepSeek 的扩展，
+   * 严格校验的兼容端点收到未知字段可能直接 400。
+   */
+  readonly thinking?: "enabled" | "disabled"
 }
 
 /**
@@ -65,6 +70,13 @@ function parseTimeout(raw: string | undefined): number {
   return parsed
 }
 
+function parseThinking(raw: string | undefined): "enabled" | "disabled" | undefined {
+  const value = raw?.trim().toLowerCase()
+  if (!value) return undefined
+  if (value === "enabled" || value === "disabled") return value
+  throw new ConfigError("OPENAI_THINKING 只能是 enabled 或 disabled，留空表示不发送该参数。")
+}
+
 /**
  * 从环境变量读取模型接入配置。
  * env 参数可用于测试注入；默认读 process.env（Bun 会自动加载 .env）。
@@ -78,6 +90,7 @@ export function loadConfig(env: Env = process.env): Config {
   const model = required(env, "OPENAI_MODEL", "在 .env 里设置，填你的端点支持的模型名。")
   const baseUrl = parseBaseUrl(env.OPENAI_BASE_URL)
   const timeoutMs = parseTimeout(env.OPENAI_TIMEOUT_MS)
+  const thinking = parseThinking(env.OPENAI_THINKING)
 
-  return { baseUrl, apiKey, model, timeoutMs }
+  return { baseUrl, apiKey, model, timeoutMs, ...(thinking ? { thinking } : {}) }
 }

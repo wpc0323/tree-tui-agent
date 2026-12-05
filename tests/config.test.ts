@@ -75,6 +75,21 @@ describe("loadConfig 校验失败", () => {
   })
 })
 
+describe("loadConfig 思考模式开关", () => {
+  it("未设置时不产生 thinking 字段（不向端点发送未知参数）", () => {
+    expect(loadConfig(validEnv)).not.toHaveProperty("thinking")
+  })
+
+  it("接受 enabled / disabled，且不区分大小写与首尾空白", () => {
+    expect(loadConfig({ ...validEnv, OPENAI_THINKING: "DISABLED" }).thinking).toBe("disabled")
+    expect(loadConfig({ ...validEnv, OPENAI_THINKING: " enabled " }).thinking).toBe("enabled")
+  })
+
+  it("非法值时报错点名变量", () => {
+    expect(() => loadConfig({ ...validEnv, OPENAI_THINKING: "on" })).toThrow(/OPENAI_THINKING/)
+  })
+})
+
 describe("密钥不进错误信息", () => {
   const failingEnvs = [
     { OPENAI_API_KEY: SECRET, OPENAI_MODEL: "" },

@@ -128,7 +128,8 @@ tree-tui-agent/
 
 - 角色：`system` / `user` / `assistant` / `tool`
 - 工具调用：assistant 发起 `tool_calls`，结果以 `role: "tool"` + `tool_call_id` 回填，不另造字段名
-- 接入参数只有三项：`base_url`、`api_key`、`model`，指向任意 OpenAI 兼容端点
+- 接入参数：必填 `base_url`、`api_key`、`model`；可选 `timeout`、`thinking`，指向任意 OpenAI 兼容端点
+- `thinking` 是 DeepSeek 的扩展字段，**未配置时不发送**——严格校验的兼容端点收到未知字段会直接 400
 - **节点只存自己那一条消息**，上下文按 `parent_id` 从 leaf 回溯到根重建；不存「当时的完整历史」
 - 额外信息（UI 状态、标签、渲染标记）不得塞进 `messages`，另放旁挂字段
 
@@ -194,6 +195,9 @@ tree-tui-agent/
 - 快照忽略 `node_modules`、`.venv` 等目录 —— 目的是控制体积，代价是回滚不完整，已在界面明示
 
 （实现期发现的新坑追加到这里）
+
+- **模型名以端点返回的报错为准，不要信文档写法**。DeepSeek 的模型 ID 实际是 `deepseek-flash` / `deepseek-v4-pro`；写 `deepseek-v4.1-flash` 会收到 400，且报错里会直接列出它接受的名字。遇到 400 先读服务端的 `error.message`，再猜。
+- **DeepSeek 默认开启思考模式**。实测「1+1=?」的 29 个输出 token 全是 `reasoning_tokens`，响应里还会多一个 `reasoning_content`。agent 每轮都调模型，不关掉就是每轮多付一份推理成本。`.env` 里设 `OPENAI_THINKING=disabled`；该字段不要回传给服务端，也不要塞进下一次请求的 `messages`。
 
 ---
 

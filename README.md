@@ -59,9 +59,11 @@ tree-tui-agent
 
 | 变量 | 作用 | 默认值 |
 | --- | --- | --- |
-| `OPENAI_BASE_URL` | OpenAI 兼容端点地址 | `https://api.openai.com/v1` |
+| `OPENAI_BASE_URL` | OpenAI 兼容端点地址，只写到 `/v1` 这一级 | `https://api.openai.com/v1` |
 | `OPENAI_API_KEY` | 密钥，**只从环境变量或 `.env` 读取** | 无（必填） |
-| `OPENAI_MODEL` | 模型名 | <!-- 待定 --> |
+| `OPENAI_MODEL` | 模型名 | 无（必填） |
+| `OPENAI_TIMEOUT_MS` | 单次请求超时（毫秒） | `120000` |
+| `OPENAI_THINKING` | 思考模式 `enabled` / `disabled`，留空则不发送该字段 | 空 |
 
 <!-- 待补：会话数据与快照存放在 %LOCALAPPDATA%\tree-tui-agent\
      快照忽略规则：跟随项目 .gitignore，另加固 .git/ node_modules/ .venv/ __pycache__/ -->

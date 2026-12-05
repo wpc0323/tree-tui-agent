@@ -186,6 +186,15 @@ src/
 
 ---
 
+## D19｜思考模式：默认不发该字段，按需显式开启
+
+- **结论**：`OPENAI_THINKING` 未设置时，请求体里**不出现** `thinking` 字段；只有显式写 `enabled` / `disabled` 才发送。
+- **理由**：`thinking` 是 DeepSeek 的扩展参数，不是 OpenAI 规范的一部分。无条件发送会让严格校验的兼容端点直接 400。同时实测 DeepSeek 默认就开思考（29 个输出 token 全是 reasoning_tokens），agent 每轮调用都多付一份推理成本，所以在本项目的默认 `.env` 里显式写 `disabled`。
+- **影响**：`reasoning_content` 只在开启时出现，不得回传给服务端，也不进下一次请求的 `messages`。
+- **状态**：已定
+
+---
+
 ## 待定
 
 - 暂无。实现期出现的新问题补记于此节并注明日期。
