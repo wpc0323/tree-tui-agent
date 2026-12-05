@@ -503,3 +503,23 @@ describe("风险提示开关与真实工具", () => {
     await setup.dispose()
   })
 })
+
+describe("压缩节点在界面上的呈现", () => {
+  it("摘要出现在对话区，压缩前的消息不再显示", async () => {
+    const session = new Session()
+    session.append({ role: "user", content: "很早的问题" })
+    session.append({ role: "assistant", content: "很早的回答" })
+    session.appendCompaction("用户问了一个很早的问题，已经答完。")
+    session.append({ role: "user", content: "新的问题" })
+
+    const setup = await mount(fakeSend().send, session)
+    const frame = setup.captureCharFrame()
+
+    expect(frame).toContain("摘要")
+    expect(frame).toContain("已经答完")
+    expect(frame).toContain("新的问题")
+    // 压缩前的回答仍在树上（历史没被删），但对话区已不再显示——只应出现一次
+    expect(frame.split("很早的回答").length - 1).toBe(1)
+    await setup.dispose()
+  })
+})

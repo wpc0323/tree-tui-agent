@@ -18,6 +18,8 @@ export interface ChatItem {
   /** 用节点 id 做 React key：消息顺序会随分支切换而变，索引做 key 会导致错位复用 */
   id: string
   message: ChatMessage
+  /** 压缩节点单独着色，提醒用户上面那段已经被摘要替换 */
+  kind?: "message" | "compaction"
 }
 
 export interface ChatPaneProps {
@@ -39,7 +41,10 @@ export function ChatPane({ items, pending }: ChatPaneProps) {
     <box style={{ flexDirection: "column", paddingLeft: 1, paddingRight: 1 }}>
       {items.map((item) => (
         <box key={item.id} style={{ flexDirection: "column", marginBottom: 1 }}>
-          <text fg={COLORS[item.message.role]} content={LABELS[item.message.role]} />
+          <text
+            fg={item.kind === "compaction" ? "#bb9af7" : COLORS[item.message.role]}
+            content={item.kind === "compaction" ? "摘要" : LABELS[item.message.role]}
+          />
           <text content={renderBody(item.message)} />
         </box>
       ))}

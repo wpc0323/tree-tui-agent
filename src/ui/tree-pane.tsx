@@ -36,6 +36,10 @@ function buildRows(session: Session): Row[] {
 }
 
 function labelOf(node: SessionNode): string {
+  if (node.kind === "compaction") {
+    const flat = node.summary.replace(/\s+/g, " ").trim()
+    return `〔摘要 ${node.coveredCount} 条〕${flat.slice(0, 12)}…`
+  }
   const raw =
     node.message.role === "assistant"
       ? (node.message.content ?? "(工具调用)")

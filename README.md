@@ -64,6 +64,7 @@ tree-tui-agent
 | `OPENAI_MODEL` | 模型名 | 无（必填） |
 | `OPENAI_TIMEOUT_MS` | 单次请求超时（毫秒） | `120000` |
 | `OPENAI_THINKING` | 思考模式 `enabled` / `disabled`，留空则不发送该字段 | 空 |
+| `OPENAI_CONTEXT_LIMIT` | 上下文上限（估算 token），超过 80% 触发压缩 | `32000` |
 
 ### 风险提示规则（可选）
 

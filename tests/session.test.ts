@@ -156,6 +156,7 @@ describe("Session 错误处理", () => {
 
 describe("结构校验", () => {
   const node = (id: string, parentId: string | null): SessionNode => ({
+    kind: "message",
     id,
     parentId,
     message: user(id),

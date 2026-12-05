@@ -2,7 +2,7 @@ import type { KeyEvent } from "@opentui/core"
 import { useKeyboard } from "@opentui/react"
 import { useCallback, useReducer, useRef, useState } from "react"
 import type { RiskEvaluator } from "./agent/danger"
-import { runTurn, type TurnSend } from "./agent/loop"
+import { runTurn, type TurnSend, type TurnSummarize } from "./agent/loop"
 import type { ConfirmRequest, ToolContext, ToolRegistry } from "./agent/tools/types"
 import type { Session } from "./core/session"
 import { ChatPane } from "./ui/chat-pane"
@@ -20,6 +20,9 @@ export interface AppProps {
   workspaceRoot: string
   /** 风险评级器；不传则使用内置默认规则 */
   risk?: RiskEvaluator
+  /** 上下文上限（估算 token）；与 summarize 同时提供才触发压缩 */
+  contextLimitTokens?: number
+  summarize?: TurnSummarize
   systemPrompt?: string
 }
 
@@ -48,7 +51,16 @@ function previewHeight(patch: string): number {
   return Math.min(lines, MAX_PREVIEW_LINES)
 }
 
-export function App({ session, send, tools, workspaceRoot, risk, systemPrompt }: AppProps) {
+export function App({
+  session,
+  send,
+  tools,
+  workspaceRoot,
+  risk,
+  contextLimitTokens,
+  summarize,
+  systemPrompt,
+}: AppProps) {
   const [, bump] = useReducer((n: number) => n + 1, 0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -90,7 +102,16 @@ export function App({ session, send, tools, workspaceRoot, risk, systemPrompt }:
     const context: ToolContext = { root: workspaceRoot, approve, risk }
 
     try {
-      await runTurn({ session, send, tools, context, systemPrompt, onUpdate: bump })
+      await runTurn({
+        session,
+        send,
+        tools,
+        context,
+        systemPrompt,
+        onUpdate: bump,
+        contextLimitTokens,
+        summarize,
+      })
     } catch (cause) {
       // 失败时不写入占位消息，避免污染历史；错误单独展示
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -101,8 +122,7 @@ export function App({ session, send, tools, workspaceRoot, risk, systemPrompt }:
     }
   }
 
-  const path = session.leafId === null ? [] : session.ancestry().reverse()
-  const items = path.map((node) => ({ id: node.id, message: node.message }))
+  const items = session.pathItems()
 
   return (
     <box style={{ flexDirection: "column", width: "100%", height: "100%" }}>

@@ -8,6 +8,13 @@ import { ConfigError, loadConfig } from "./config"
 import { Session } from "./core/session"
 import { configFile } from "./storage/paths"
 
+const SUMMARY_PROMPT = [
+  "把下面的对话压缩成中文要点，供后续对话继续使用。",
+  "保留：已确认的结论、用户的要求与偏好、改过的文件与关键代码要点、未完成的事项。",
+  "丢弃：寒暄、重复内容、已被推翻的方案、工具的完整原始输出。",
+  "只输出摘要正文，不要加任何前后缀。",
+].join("")
+
 const SYSTEM_PROMPT = [
   "你是一个运行在终端里的编程助手。",
   "回答简洁，必要时给出可直接执行的命令。",
@@ -50,6 +57,14 @@ async function main(): Promise<void> {
       tools={createToolRegistry()}
       workspaceRoot={process.cwd()}
       risk={risk}
+      contextLimitTokens={config.contextLimitTokens}
+      summarize={async (transcript) => {
+        const result = await chat(config, [
+          { role: "system", content: SUMMARY_PROMPT },
+          { role: "user", content: transcript },
+        ])
+        return result.message.content ?? ""
+      }}
       send={(messages, tools) => chat(config, messages, { tools })}
     />,
   )

@@ -10,6 +10,7 @@ const config: Config = {
   apiKey: SECRET,
   model: "test-model",
   timeoutMs: 5000,
+  contextLimitTokens: 32_000,
 }
 
 interface Captured {
