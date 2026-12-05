@@ -1,101 +1,103 @@
 # tree-tui-agent
 
-> 终端里的 AI agent。对话历史是一棵**可分支的树**，每个节点绑定当时的**文件状态**——切回旧节点，上下文和磁盘一起退回去。
+> An AI agent that lives in your terminal. The conversation is a **branchable tree**, and every node is bound to the **file state** at that moment — go back to an old node and both the context and the files on disk roll back with it.
 
-**状态：可用，但只在 Windows 上验证过。** 尚未发布到任何包管理器。
+**Status: usable, but only verified on Windows.** Not published to any package manager yet.
+
+English · [简体中文](README.zh-CN.md)
 
 ---
 
-## 为什么做这个
+## Why this exists
 
-现在终端里的 AI 编码 agent 基本都是**线性上下文**：想换一条思路试试，要么覆盖掉刚才那几轮，要么重开一个会话，之前踩过的坑全部丢失。
+Terminal coding agents are almost all **linear**: to try a different approach you either overwrite the last few turns or start a new session, losing everything you already worked through.
 
-有些工具后来加了分支对话，但只解决了对话那一半——**切回旧分支时，代码并没有跟着退回去**。于是模型以为文件还是三天前那样子，实际早被改过。上下文和磁盘对不上，分支就只是个摆设。
+Some tools added branching conversations, but only for the conversation half — **switching back to an old branch does not revert the code**. The model then believes the files are what they were three days ago, when in fact they were edited since. Once the context and the disk disagree, branching is cosmetic.
 
-这个项目把两件事绑在一起：
+This project binds the two together:
 
-| 维度 | 现有工具 | tree-tui-agent |
+| Dimension | Typical tools | tree-tui-agent |
 | --- | --- | --- |
-| 对话 | 线性，只能回滚文字 | 任意节点分叉，兄弟分支并存 |
-| 文件状态 | 不随对话回退 | 随节点回退，切换后与上下文一致 |
-| 分叉成本 | 重开或手工 stash | 一次按键 |
+| Conversation | Linear, text-only rollback | Branch at any node, sibling branches coexist |
+| File state | Does not follow the conversation | Follows the node; switch and the disk matches the context |
+| Cost of branching | Start over or stash by hand | One keypress |
 
-更细的对比与取舍写在 [`docs/decisions.md`](docs/decisions.md)。
+The trade-offs behind each decision are documented in [`docs/decisions.md`](docs/decisions.md).
 
 ---
 
-## 安装
+## Install
 
-需要 [Bun](https://bun.sh) ≥ 1.2。两种方式：
+Requires [Bun](https://bun.sh) ≥ 1.2. Two ways:
 
-**方式一：从源码运行**
+**Option 1: run from source**
 
 ```bash
-git clone <仓库地址> && cd tree-tui-agent
+git clone <repo-url> && cd tree-tui-agent
 bun install
 bun run dev
 ```
 
-**方式二：编译成单文件二进制**
+**Option 2: compile a single-file binary**
 
 ```bash
-bun run build          # 产出 dist/tree-tui-agent（Windows 为 .exe）
+bun run build          # produces dist/tree-tui-agent (.exe on Windows)
 ./dist/tree-tui-agent
 ```
 
-产物约 **128 MB**——Bun 运行时与 OpenTUI 的原生库都被打进去了，换来的是「拷到任何机器上直接跑，不需要 Node 也不需要装依赖」。实测在空目录中可直接渲染界面。
+The binary is about **128 MB** — the Bun runtime and OpenTUI's native library are baked in. In exchange you can copy it to any machine and run it: no Node, no `install` step. Verified to render the UI from an empty directory.
 
 ---
 
-## 快速开始
+## Quick start
 
 ```bash
-# 1. 准备模型接入（任意 OpenAI 兼容端点），推荐直接写 .env
+# 1. Set up a model endpoint (any OpenAI-compatible one); .env is the easiest
 cp .env.example .env
 ```
 
 ```ini
 # .env
 OPENAI_BASE_URL=https://api.deepseek.com
-OPENAI_API_KEY=sk-你的密钥
+OPENAI_API_KEY=sk-your-key
 OPENAI_MODEL=deepseek-flash
 OPENAI_THINKING=disabled
 ```
 
 ```bash
-# 2. 在要修改的项目目录下启动
+# 2. Start it inside the project you want to work on
 tree-tui-agent
 ```
 
-进去以后直接说话即可，例如「看一下 package.json 的 scripts，然后加一个 lint 脚本」。模型需要读文件、跑命令、改文件时会发起工具调用，命令与写入都会先弹确认框。
+Then just talk to it, e.g. "look at the scripts in package.json and add a lint script". When the model needs to read a file, run a command, or write a file, it issues a tool call — commands and writes always pop a confirmation prompt first.
 
 ---
 
-## 配置
+## Configuration
 
-| 变量 | 作用 | 默认值 |
+| Variable | Purpose | Default |
 | --- | --- | --- |
-| `OPENAI_BASE_URL` | OpenAI 兼容端点地址，只写到 `/v1` 这一级 | `https://api.openai.com/v1` |
-| `OPENAI_API_KEY` | 密钥，**只从环境变量或 `.env` 读取** | 无（必填） |
-| `OPENAI_MODEL` | 模型名 | 无（必填） |
-| `OPENAI_TIMEOUT_MS` | 单次请求超时（毫秒） | `120000` |
-| `OPENAI_THINKING` | 思考模式 `enabled` / `disabled`，留空则不发送该字段 | 空 |
-| `OPENAI_CONTEXT_LIMIT` | 上下文上限（估算 token），超过 80% 触发压缩 | `32000` |
+| `OPENAI_BASE_URL` | OpenAI-compatible endpoint, up to the `/v1` level | `https://api.openai.com/v1` |
+| `OPENAI_API_KEY` | API key, **read only from the environment or `.env`** | none (required) |
+| `OPENAI_MODEL` | Model name | none (required) |
+| `OPENAI_TIMEOUT_MS` | Per-request timeout in milliseconds | `120000` |
+| `OPENAI_THINKING` | Thinking mode `enabled` / `disabled`; omitted means the field is not sent | empty |
+| `OPENAI_CONTEXT_LIMIT` | Context budget in estimated tokens; compaction triggers at 80% | `32000` |
 
-`OPENAI_THINKING` 是 DeepSeek 的扩展参数，留空时不会发送——换成严格校验的兼容端点也不会因未知字段被拒。DeepSeek 默认开思考，agent 每轮都调模型，建议显式写 `disabled`。
+`OPENAI_THINKING` is a DeepSeek extension. Leaving it empty omits the field entirely, so a strict compatible endpoint will not reject it as unknown. DeepSeek enables thinking by default and the agent calls the model every turn, so setting `disabled` is recommended.
 
-### 在程序里改模型
+### Changing the model from inside the app
 
-按 `Ctrl+P` 打开设置面板，可以改**端点、密钥、模型**；打开时会自动向端点请求 `/models` 列出可用模型名，直接照着填。`Tab` 切字段、`Enter` 保存、`Esc` 或再按一次 `Ctrl+P` 关闭。
+Press `Ctrl+P` to open the settings panel and edit the **endpoint, key, and model**. On open it queries the endpoint's `/models` and lists the available names so you can pick one. `Tab` moves between fields, `Enter` saves, `Esc` or a second `Ctrl+P` closes.
 
-保存后**立即生效**，不用重启。改动写进 `settings.json`，优先级高于 `.env`——`.env` 当默认值，界面里改过的以界面为准。
+Changes apply **immediately** — no restart. They are written to `settings.json`, which takes precedence over `.env`: `.env` is the default, the UI wins once you have changed something.
 
-### 风险提示规则（可选）
+### Risk rules (optional)
 
-执行命令或写文件前会弹确认框；危险操作会额外标红并给出原因。规则可以在用户数据目录里改，不必改代码：
+Before running a command or writing a file you get a confirmation prompt; dangerous operations are additionally highlighted in red with a reason. The rules live in your user data directory, so you don't have to touch code:
 
-- Windows：`%LOCALAPPDATA%\tree-tui-agent\config.json`
-- 其他平台：`~/.config/tree-tui-agent/config.json`
+- Windows: `%LOCALAPPDATA%\tree-tui-agent\config.json`
+- Other platforms: `~/.config/tree-tui-agent/config.json`
 
 ```json
 {
@@ -104,14 +106,14 @@ tree-tui-agent
     {
       "id": "no-touch-dist",
       "level": "danger",
-      "reason": "不要改构建产物",
+      "reason": "don't touch build output",
       "target": "command",
       "pattern": "(^|[;&|]|\\n)\\s*(rm|mv)\\s+[^\\n]*\\bdist\\b"
     },
     {
       "id": "sudo",
       "level": "danger",
-      "reason": "这条我自己来",
+      "reason": "I'll handle this one myself",
       "target": "command",
       "pattern": "(^|[;&|]|\\n)\\s*sudo\\s+"
     }
@@ -119,120 +121,123 @@ tree-tui-agent
 }
 ```
 
-同 `id` 覆盖内置规则，新 `id` 追加；`enabled: false` 只关掉风险标注，**确认框仍然会出现**。规则只支持正则，不支持脚本或自然语言——判定必须是确定的。
+A rule with the same `id` overrides a built-in one; a new `id` is appended. `enabled: false` only turns off the *highlighting* — **the confirmation prompt still appears**. Rules are regex-only: no scripts, no natural language. The verdict has to be deterministic.
 
-### 数据存放
+### Where data lives
 
-会话与文件快照存放在用户数据目录，不在项目内：
+Sessions and file snapshots live in your user data directory, not in the project:
 
-- Windows：`%LOCALAPPDATA%\tree-tui-agent\`
-- 其他平台：`~/.config/tree-tui-agent/`
+- Windows: `%LOCALAPPDATA%\tree-tui-agent\`
+- Other platforms: `~/.config/tree-tui-agent/`
 
-其中 `sessions.db` 是会话树（重启后继续），`settings.json` 是界面里改过的模型设置，`repos/` 是每个项目的快照仓库。
+`sessions.db` holds the conversation trees (restored on restart), `settings.json` holds model settings changed in the UI, and `repos/` holds one snapshot repository per project.
 
-**一个项目可以有多条会话**，按最近使用时间分组展示（今天 / 昨天 / 7 天内 / 30 天内 / 更早），标题自动取每条会话的第一句话。切换会话时文件状态也会切到那条会话当时的快照。快照只收录项目 `.gitignore` 之外的文件，另会跳过 `.git/`、`node_modules/`、`.venv/`、`dist/` 等目录——**依赖不会被回退**，切换分支后 `node_modules` 保持原样。
+**A project can have multiple sessions**, grouped by recency (today / yesterday / last 7 days / last 30 days / older), titled automatically with the first message. Switching sessions also switches the file state to that session's snapshot. Snapshots only include files not ignored by the project's `.gitignore`, and always skip `.git/`, `node_modules/`, `.venv/`, `dist/`. **Dependencies are never rolled back** — `node_modules` stays untouched across branch switches.
 
 ---
 
-## 使用
+## Usage
 
-| 键位 | 作用 |
+| Key | Action |
 | --- | --- |
-| `Enter` | 发送输入 |
-| `Ctrl+B` | 在输入框与会话树之间切换焦点 |
-| `Enter`（树聚焦时） | 展开全屏会话树 |
-| `Ctrl+P` | 打开/关闭模型设置面板（可改端点、密钥、模型） |
-| `Ctrl+L` | 打开/关闭会话列表（`↑↓` 选、`Enter` 切换、`Ctrl+N` 新建） |
-| `↑` / `↓`（或 `k` / `j`） | 会话树内移动选中 |
-| `←` / `→`（或 `h` / `l`） | 折叠 / 展开选中节点 |
-| `Enter`（全屏树内） | 切到选中节点；切完自动退回主界面 |
-| `e`（树内） | 编辑重发：原文放回输入框，发送即产生同级新分支 |
-| `y` / `n` | 确认或拒绝待执行的命令、文件写入 |
-| `Ctrl+C` | 退出 |
+| `Enter` | Send input |
+| `Ctrl+B` | Toggle focus between input and session tree; in fullscreen tree, leaves it |
+| `Enter` (tree focused) | Open the fullscreen session tree |
+| `↑` / `↓` (or `k` / `j`) | Move selection |
+| `←` / `→` (or `h` / `l`) | Collapse / expand the selected node |
+| `Enter` (fullscreen tree) | Switch to the selected node; returns to the main view afterwards |
+| `e` (tree) | Edit and resend: the text goes back into the input, sending creates a sibling branch |
+| `Ctrl+L` | Open/close the session list (`↑↓` to select, `Enter` to switch, `Ctrl+N` to create) |
+| `Ctrl+P` | Open/close model settings (endpoint, key, model) |
+| `y` / `n` | Approve or reject a pending command or file write |
+| `Ctrl+C` | Quit |
 
-界面三块：左**会话树**、中**对话**、下**输入框**。
+Three panes: session tree on the left, conversation in the middle, input at the bottom.
 
-会话树只画结构，不塞正文——每行只有角色（`你` / `助手` / `摘要`）和连接符：
+The tree **only lists your own messages** — assistant replies don't get their own row. Each row carries a role marker and connectors; content appears on demand:
 
 ```
-▾ ○ 你
-   └─ ▾ ○ 助手
-      ├─ ▾ ○ 你
-      │  ├─   ● 助手        ← ● 是当前节点
-      │  └─   ○ 助手
-      └─   ○ 助手
+● you
+│
+├─ ○ you
+│  │
+│  ├─ ○ you
+│  └─ ○ you
+└─ ○ you
 ```
 
-`Ctrl+B` 进树后按 `Enter` 展开**全屏会话树**，长会话也能看清——进入时直接定位到当前节点，移动选中时视口会跟着走：选中项越出可视区中间 50% 就把画面滚过去，远在前面的节点随之滑出、原本看不见的节点滑进来。
+`●` is the current message, `│` is the spine, `├─` / `└─` are branches.
 
-**被选中的那一行下方才展开它的正文**（一行，超出宽度截断），换选即收回。这样分支多的时候也不会被文字淹没。
+Press `Ctrl+B` then `Enter` to open the **fullscreen tree** — long sessions become readable there. It opens already centered on the current node, and the viewport follows your selection: once the selected row leaves the middle 50% of the screen the view scrolls, so distant nodes slide out and previously hidden ones slide in.
 
-三种分叉方式：
+**Only the selected row expands its content** (one line, truncated to width), and it collapses when you move away. With many branches, text never drowns the structure.
 
-1. **换思路**：树里选中旧的用户消息，按 `Enter`，原文回到输入框，改完再发——产生同级新分支
-2. **继续某节点**：选中任意回答按 `Enter`，从那里往下长
-3. **多答案并存**：同一问题下可以有多个回答，树里都留着，随时切
+Three ways to use it:
 
-切分支时**文件也会跟着回退**：磁盘对齐到那个节点的快照，多删少补，来回切不累积残留。
+1. **Switch to a message**: select it in the fullscreen tree and press `Enter` — you are back at that point in time, and the files roll back too
+2. **Edit and resend**: press `e`, the original text returns to the input, sending creates a sibling branch
+3. **Side-by-side branches**: several messages can share one parent and coexist in the tree, switchable at any time
 
----
-
-## 限制（先说清楚，免得误用）
-
-- **依赖与构建产物不回退**。`node_modules`、`dist` 这类被忽略的文件不参与快照。
-- **编辑器里未保存的缓冲区不受保护**。缓冲区不在磁盘上，切分支后你在编辑器里一保存就会覆盖回滚结果。切之前先存盘。
-- **token 用量是估算的**（按字符数 ÷ 2 保守高估），不接分词器，因此压缩触发点是近似值。
-- **只在 Windows 上验证过**。POSIX 路径下沙箱、进程组杀灭、软链恢复这些分支写了代码但没有实机跑过。
+Switching branches **rolls the files back as well**: the disk is aligned to that node's snapshot, deleting extras and restoring missing ones, with no drift from repeated switching.
 
 ---
 
-## 工作原理
+## Limitations (read before relying on it)
 
-两句话说清：
-
-1. **会话树**：每个节点只存自己那一条消息，不存「当时的完整历史」。发给模型的上下文，是沿 `parent_id` 从当前节点回溯到根重建出来的——所以兄弟分支天然互相不可见。
-2. **文件快照**：每个节点的文件树用 git 的 plumbing 存成 `tree` 对象，`refs/nodes/<节点id>` 直接指着它（连 commit 都不建）。恢复是按清单对齐：算出现状 → 删掉目标里没有的 → 写回内容。
-
-实现约束见 [`AGENTS.md`](AGENTS.md) 第 5、6 节；每个决定的理由见 [`docs/decisions.md`](docs/decisions.md)。
+- **Dependencies and build output are not rolled back.** Ignored files such as `node_modules` and `dist` are outside the snapshot.
+- **Unsaved editor buffers are not protected.** Buffers live in memory, not on disk; saving in your editor after a branch switch will overwrite the rolled-back result. Save before switching.
+- **Token counts are estimated** (characters ÷ 2, deliberately overestimating). No tokenizer is bundled, so the compaction trigger is approximate.
+- **Verified on Windows only.** The POSIX branches of the sandbox, process-group killing, and symlink restoration are written but have not been exercised on a real Linux/macOS machine.
 
 ---
 
-## 路线图
+## How it works
 
-- [x] 项目骨架与文档
-- [x] API 配置与示例配置文件
-- [x] 调用一次模型并显示回复
-- [x] TUI 三栏骨架与多轮对话（消息从一开始就按树存储）
-- [x] Agent Loop 与读取文件工具
-- [x] 沙箱：限制工作目录
-- [x] 运行命令工具与执行前确认
-- [x] 修改文件工具与 diff 展示
-- [x] 危险操作识别（可插拔规则）
-- [x] 上下文压缩
-- [x] 会话树视图与分叉交互
-- [x] 文件状态快照与切换回退
-- [x] 会话持久化
-- [x] 打包与发布准备
+Two sentences:
 
-已知待办：演示 GIF、POSIX 实机验证、多会话支持、编辑器缓冲区保护。
+1. **Session tree**: each node stores only its own message, never "the whole history at that time". The context sent to the model is rebuilt by walking `parent_id` from the current node back to the root — so sibling branches are invisible to each other by construction.
+2. **File snapshots**: each node's file tree is stored as a git `tree` object via plumbing, with `refs/nodes/<node-id>` pointing straight at it (no commit is created). Restoring aligns by manifest: compute what's there, delete what the target lacks, write back the rest.
+
+Implementation constraints are in [`AGENTS.md`](AGENTS.md) sections 5 and 6; the reasoning behind each decision is in [`docs/decisions.md`](docs/decisions.md).
 
 ---
 
-## 开发
+## Roadmap
+
+- [x] Project skeleton and documentation
+- [x] API configuration and example config file
+- [x] Call the model once and render the reply
+- [x] Three-pane TUI with multi-turn conversation (messages stored as a tree from the start)
+- [x] Agent loop and file-reading tool
+- [x] Sandbox: confine to the working directory
+- [x] Command tool with pre-execution confirmation
+- [x] File-writing tool with diff display
+- [x] Danger detection (pluggable rules)
+- [x] Context compaction
+- [x] Session tree view and branching interaction
+- [x] File snapshots with rollback on switch
+- [x] Session persistence and multiple sessions
+- [x] Packaging and release preparation
+
+Known TODOs: demo GIF, real POSIX verification, editor buffer protection.
+
+---
+
+## Development
 
 ```bash
 bun install
-bun run dev         # 开发运行
-bun run build       # 编译单文件二进制
-bun run test        # 全部测试（bun test）
+bun run dev         # development run
+bun run build       # compile the single-file binary
+bun run test        # full test suite (bun test)
 bun run typecheck   # tsc --noEmit
 bun run lint        # biome check
 ```
 
-测试全是 `bun test`：界面测试需要 OpenTUI 的原生 FFI，而它只在 Bun 运行时里可用，Vitest 跑在 Node 里会直接失败。
+All tests run under `bun test`: the UI tests need OpenTUI's native FFI, which only exists in the Bun runtime. Vitest runs on Node and fails immediately.
 
 ---
 
-## 许可
+## License
 
-MIT，见 [LICENSE](LICENSE)。
+MIT, see [LICENSE](LICENSE).
