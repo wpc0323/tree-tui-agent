@@ -6,6 +6,8 @@ import { createToolRegistry } from "./agent/tools"
 import { App } from "./app"
 import { ConfigError, loadConfig } from "./config"
 import { Session } from "./core/session"
+import { SnapshotBinder } from "./snapshot/binder"
+import { openSnapshotStore } from "./snapshot/store"
 import { configFile } from "./storage/paths"
 
 const SUMMARY_PROMPT = [
@@ -50,6 +52,17 @@ async function main(): Promise<void> {
   const root = createRoot(renderer)
   const session = new Session()
 
+  // 快照不可用（没装 git、目录不可写）时降级为「切换分支不动文件」，并说清原因
+  let snapshots: SnapshotBinder | undefined
+  try {
+    const store = await openSnapshotStore({ root: process.cwd() })
+    snapshots = new SnapshotBinder(store, session)
+  } catch (error) {
+    console.error(
+      `文件快照不可用，切换分支时不会回退文件：${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+
   root.render(
     <App
       session={session}
@@ -58,6 +71,7 @@ async function main(): Promise<void> {
       workspaceRoot={process.cwd()}
       risk={risk}
       contextLimitTokens={config.contextLimitTokens}
+      snapshots={snapshots}
       summarize={async (transcript) => {
         const result = await chat(config, [
           { role: "system", content: SUMMARY_PROMPT },

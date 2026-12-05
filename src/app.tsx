@@ -5,6 +5,7 @@ import type { RiskEvaluator } from "./agent/danger"
 import { runTurn, type TurnSend, type TurnSummarize } from "./agent/loop"
 import type { ConfirmRequest, ToolContext, ToolRegistry } from "./agent/tools/types"
 import type { Session } from "./core/session"
+import type { SnapshotBinder } from "./snapshot/binder"
 import { ChatPane } from "./ui/chat-pane"
 import { Composer } from "./ui/composer"
 import { HINTS } from "./ui/keymap"
@@ -24,6 +25,8 @@ export interface AppProps {
   /** 上下文上限（估算 token）；与 summarize 同时提供才触发压缩 */
   contextLimitTokens?: number
   summarize?: TurnSummarize
+  /** 文件快照绑定器；不传则切换分支时不动磁盘 */
+  snapshots?: SnapshotBinder
   systemPrompt?: string
 }
 
@@ -62,6 +65,7 @@ export function App({
   risk,
   contextLimitTokens,
   summarize,
+  snapshots,
   systemPrompt,
 }: AppProps) {
   const [, bump] = useReducer((n: number) => n + 1, 0)
@@ -72,6 +76,7 @@ export function App({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const [draft, setDraft] = useState<string | undefined>(undefined)
+  const [notice, setNotice] = useState<string | null>(null)
   const busyRef = useRef(false)
 
   const rows = buildTreeRows(session, collapsed)
@@ -135,6 +140,15 @@ export function App({
       // 失败时不写入占位消息，避免污染历史；错误单独展示
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
+      // 无论成功失败都拍一次：工具可能已经改过文件
+      if (snapshots) {
+        try {
+          const outcome = await snapshots.captureLeaf()
+          if (outcome === "changed") setNotice("工作区改动已存入当前节点")
+        } catch (cause) {
+          setError(`保存文件快照失败：${cause instanceof Error ? cause.message : String(cause)}`)
+        }
+      }
       busyRef.current = false
       setBusy(false)
       expandToLeaf()
@@ -142,14 +156,34 @@ export function App({
     }
   }
 
-  /** 在树上切换当前分支 */
+  /** 在树上切换当前分支：先把工作区存到当前节点，再把磁盘对齐到目标节点 */
   const switchTo = useCallback(
-    (id: string) => {
+    async (id: string) => {
       const node = session.getNode(id)
       if (!node) return
 
-      if (node.kind === "message" && node.message.role === "user") {
-        // 编辑重发：leaf 退回该消息的父节点，原文填进输入框，发送即产生新分支
+      // 编辑重发：leaf 退回该消息的父节点，原文填进输入框，发送即产生新分支
+      const isUserMessage = node.kind === "message" && node.message.role === "user"
+      const targetId = isUserMessage ? node.parentId : node.id
+
+      if (snapshots) {
+        setBusy(true)
+        try {
+          // 防线一：先把当前工作区存下来，切走时不丢改动
+          await snapshots.captureLeaf()
+          const outcome = await snapshots.restoreFor(targetId)
+          setNotice(
+            outcome === "restored" ? "文件已回退到该节点" : "该节点没有文件快照，磁盘未改动",
+          )
+        } catch (cause) {
+          setError(`切换分支失败：${cause instanceof Error ? cause.message : String(cause)}`)
+          setBusy(false)
+          return
+        }
+        setBusy(false)
+      }
+
+      if (isUserMessage && node.kind === "message") {
         session.setLeaf(node.parentId)
         setDraft(node.message.content)
       } else {
@@ -161,7 +195,7 @@ export function App({
       expandToLeaf()
       bump()
     },
-    [session, expandToLeaf],
+    [session, expandToLeaf, snapshots],
   )
 
   const moveSelection = useCallback(
@@ -221,7 +255,7 @@ export function App({
         if (selected?.hasChildren && selected.collapsed) toggleCollapse(selected.id, false)
         return
       case "return":
-        if (selectedId) switchTo(selectedId)
+        if (selectedId) void switchTo(selectedId)
         return
       case "escape":
         setFocus("composer")
@@ -305,6 +339,7 @@ export function App({
 
       <box style={{ flexDirection: "row", paddingLeft: 1 }}>
         <text fg="#6b6b6b" content={hint} />
+        {notice ? <text fg="#7aa2f7" content={`  ·  ${notice}`} /> : null}
       </box>
     </box>
   )
