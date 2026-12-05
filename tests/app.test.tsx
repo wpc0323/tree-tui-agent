@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { testRender } from "@opentui/react/test-utils"
 import { act } from "react"
+import { ToolRegistry } from "../src/agent/tools/types"
 import { App, type SendFn } from "../src/app"
 import { Session } from "../src/core/session"
 import type { ChatMessage } from "../src/core/types"
@@ -18,9 +19,19 @@ function fakeSend(reply = "收到，这是回复"): { send: SendFn; received: Ch
   return { send, received }
 }
 
-async function mount(send: SendFn, session: Session = new Session()): Promise<Setup> {
+async function mount(
+  send: SendFn,
+  session: Session = new Session(),
+  tools: ToolRegistry = new ToolRegistry([]),
+): Promise<Setup> {
   const setup = await testRender(
-    <App session={session} systemPrompt="你是助手" send={send} />,
+    <App
+      session={session}
+      systemPrompt="你是助手"
+      send={send}
+      tools={tools}
+      workspaceRoot={process.cwd()}
+    />,
     SIZE,
   )
   await setup.renderOnce()
@@ -163,6 +174,53 @@ describe("会话树栏", () => {
     expect(frame).toContain("回答一")
     expect(frame).toContain("回答二")
     expect(frame).toContain("●")
+    await setup.dispose()
+  })
+})
+
+describe("工具调用可视化", () => {
+  it("工具名、参数与结果都出现在对话区", async () => {
+    const session = new Session()
+    const echo = {
+      name: "echo",
+      description: "回显",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      async execute(args: Record<string, unknown>) {
+        return `echo: ${String(args.text ?? "")}`
+      },
+    }
+    const tools = new ToolRegistry([echo])
+
+    let call = 0
+    const send: SendFn = async () => {
+      call += 1
+      if (call === 1) {
+        return {
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "c1",
+                type: "function",
+                function: { name: "echo", arguments: '{"text":"内容"}' },
+              },
+            ],
+          },
+        }
+      }
+      return { message: { role: "assistant", content: "读完了" } }
+    }
+
+    const setup = await mount(send, session, tools)
+    await say(setup, "帮我看看")
+
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("调用工具：echo")
+    expect(frame).toContain("内容")
+    expect(frame).toContain("echo: 内容")
+    expect(frame).toContain("读完了")
+    expect(session.size).toBe(4)
     await setup.dispose()
   })
 })

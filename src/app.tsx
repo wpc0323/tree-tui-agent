@@ -1,20 +1,24 @@
 import { useReducer, useRef, useState } from "react"
+import { runTurn, type TurnSend } from "./agent/loop"
+import type { ToolContext, ToolRegistry } from "./agent/tools/types"
 import type { Session } from "./core/session"
-import type { AssistantMessage, ChatMessage } from "./core/types"
 import { ChatPane } from "./ui/chat-pane"
 import { Composer } from "./ui/composer"
 import { HINTS } from "./ui/keymap"
 import { TreePane } from "./ui/tree-pane"
 
-export type SendFn = (messages: ChatMessage[]) => Promise<{ message: AssistantMessage }>
+export type SendFn = TurnSend
 
 export interface AppProps {
   session: Session
-  send: SendFn
+  send: TurnSend
+  tools: ToolRegistry
+  /** 工作目录，工具的所有路径访问都被限制在此之内 */
+  workspaceRoot: string
   systemPrompt?: string
 }
 
-export function App({ session, send, systemPrompt }: AppProps) {
+export function App({ session, send, tools, workspaceRoot, systemPrompt }: AppProps) {
   const [, bump] = useReducer((n: number) => n + 1, 0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -31,9 +35,17 @@ export function App({ session, send, systemPrompt }: AppProps) {
     session.append({ role: "user", content: text })
     bump()
 
+    const context: ToolContext = { root: workspaceRoot }
+
     try {
-      const result = await send(session.buildContext(systemPrompt))
-      session.append(result.message)
+      await runTurn({
+        session,
+        send,
+        tools,
+        context,
+        systemPrompt,
+        onUpdate: bump,
+      })
     } catch (cause) {
       // 失败时不写入占位消息，避免污染历史；错误单独展示
       setError(cause instanceof Error ? cause.message : String(cause))

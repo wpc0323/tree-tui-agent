@@ -68,8 +68,9 @@ tree-tui-agent/
 │   │   └── invariants.ts # 不变量断言（单父、无环、幂等）
 │   ├── agent/
 │   │   ├── llm.ts        # OpenAI 兼容客户端 + 流式解析
-│   │   ├── loop.ts       # tool_calls 循环
-│   │   └── tools/        # shell / read / write / list
+│   │   ├── loop.ts       # tool_calls 循环与轮数上限
+│   │   ├── sandbox.ts    # 路径沙箱：所有文件访问的唯一入口
+│   │   └── tools/        # types(注册表) / read（后续 shell、write）
 │   ├── snapshot/
 │   │   ├── store.ts      # 独立 GIT_DIR 的 git 封装
 │   │   ├── manifest.ts   # 清单对齐（多删少补）
@@ -91,7 +92,8 @@ tree-tui-agent/
 | 键位（新增键位必须同步更新帮助面板） | `src/ui/keymap.ts` |
 | 分支/切换/上下文重建的规则 | `src/core/session.ts` |
 | 树的不变量与断言 | `src/core/invariants.ts` |
-| 新增一个工具 | `src/agent/tools/`，并在 `loop.ts` 注册 |
+| 新增一个工具 | `src/agent/tools/`，并在 `tools/index.ts` 注册 |
+| 文件的路径校验（沙箱） | `src/agent/sandbox.ts`——不得在工具里自己拼路径 |
 | 模型接入、流式、重试 | `src/agent/llm.ts` |
 | 快照建立/恢复/忽略规则 | `src/snapshot/` |
 | 数据库表结构 | `src/storage/db.ts` |

@@ -1,11 +1,16 @@
 import { createCliRenderer } from "@opentui/core"
 import { createRoot } from "@opentui/react"
 import { chat } from "./agent/llm"
+import { createToolRegistry } from "./agent/tools"
 import { App } from "./app"
 import { ConfigError, loadConfig } from "./config"
 import { Session } from "./core/session"
 
-const SYSTEM_PROMPT = "你是一个运行在终端里的编程助手。回答简洁，必要时给出可直接执行的命令。"
+const SYSTEM_PROMPT = [
+  "你是一个运行在终端里的编程助手。",
+  "回答简洁，必要时给出可直接执行的命令。",
+  "需要看文件时调用 read_file，不要猜测文件内容。",
+].join("")
 
 async function main(): Promise<void> {
   let config: ReturnType<typeof loadConfig>
@@ -28,7 +33,9 @@ async function main(): Promise<void> {
     <App
       session={session}
       systemPrompt={SYSTEM_PROMPT}
-      send={(messages) => chat(config, messages)}
+      tools={createToolRegistry()}
+      workspaceRoot={process.cwd()}
+      send={(messages, tools) => chat(config, messages, { tools })}
     />,
   )
 }

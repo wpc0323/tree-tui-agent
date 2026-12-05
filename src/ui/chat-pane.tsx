@@ -48,13 +48,33 @@ export function ChatPane({ items, pending }: ChatPaneProps) {
   )
 }
 
+const TOOL_PREVIEW_LINES = 6
+
 function renderBody(message: ChatMessage): string {
   if (message.role === "assistant") {
     if (message.content === null) {
-      const names = message.tool_calls?.map((call) => call.function.name).join(", ")
-      return names ? `(调用工具：${names})` : "(无内容)"
+      const detail = message.tool_calls
+        ?.map((call) => `${call.function.name}(${clipArgs(call.function.arguments)})`)
+        .join("  ")
+      return detail ? `调用工具：${detail}` : "(无内容)"
     }
     return message.content
   }
+  if (message.role === "tool") {
+    return clipToolOutput(message.content)
+  }
   return message.content
+}
+
+function clipArgs(raw: string): string {
+  const flat = raw.replace(/\s+/g, " ").trim()
+  return flat.length > 40 ? `${flat.slice(0, 40)}…` : flat
+}
+
+/** 工具结果可能很长，界面上只给预览，避免把对话挤没 */
+function clipToolOutput(content: string): string {
+  const lines = content.split("\n")
+  if (lines.length <= TOOL_PREVIEW_LINES) return content
+  const head = lines.slice(0, TOOL_PREVIEW_LINES).join("\n")
+  return `${head}\n…（共 ${lines.length} 行，已折叠）`
 }

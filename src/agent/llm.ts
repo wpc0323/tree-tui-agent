@@ -1,5 +1,6 @@
 import type { Config } from "../config"
 import type { AssistantMessage, ChatMessage } from "../core/types"
+import type { ToolDefinition } from "./tools/types"
 
 export interface Usage {
   promptTokens: number
@@ -32,6 +33,8 @@ export interface ChatOptions {
   signal?: AbortSignal
   temperature?: number
   maxTokens?: number
+  /** OpenAI function 工具声明；为空时不发送 tools 字段 */
+  tools?: ToolDefinition[]
 }
 
 interface OpenAiErrorBody {
@@ -48,6 +51,9 @@ function buildRequestBody(config: Config, messages: ChatMessage[], options: Chat
     ...(config.thinking ? { thinking: { type: config.thinking } } : {}),
     ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
     ...(options.maxTokens !== undefined ? { max_tokens: options.maxTokens } : {}),
+    ...(options.tools && options.tools.length > 0
+      ? { tools: options.tools, tool_choice: "auto" as const }
+      : {}),
   }
 }
 
