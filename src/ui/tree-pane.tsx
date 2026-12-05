@@ -1,57 +1,12 @@
-import type { Session, SessionNode } from "../core/session"
+import type { TreeRow } from "./tree-rows"
 
 export interface TreePaneProps {
-  session: Session
+  rows: TreeRow[]
+  selectedId: string | null
+  focused: boolean
 }
 
-interface Row {
-  node: SessionNode
-  depth: number
-  marker: string
-}
-
-/**
- * 会话树的可读列表：深度优先 + 缩进 + 当前节点标记。
- * C11 会把它换成可折叠、可键盘导航的树视图；这里先保证"分支长什么样"看得见。
- */
-function buildRows(session: Session): Row[] {
-  const rows: Row[] = []
-  const walk = (parentId: string | null, depth: number) => {
-    const children = session.childrenOf(parentId)
-    children.forEach((id, index) => {
-      const node = session.getNode(id)
-      if (!node) return
-      const isLast = index === children.length - 1
-      const branchPrefix = depth === 0 ? "" : isLast ? "└ " : "├ "
-      rows.push({
-        node,
-        depth,
-        marker: node.id === session.leafId ? `${branchPrefix}●` : `${branchPrefix}○`,
-      })
-      walk(id, depth + 1)
-    })
-  }
-  walk(null, 0)
-  return rows
-}
-
-function labelOf(node: SessionNode): string {
-  if (node.kind === "compaction") {
-    const flat = node.summary.replace(/\s+/g, " ").trim()
-    return `〔摘要 ${node.coveredCount} 条〕${flat.slice(0, 12)}…`
-  }
-  const raw =
-    node.message.role === "assistant"
-      ? (node.message.content ?? "(工具调用)")
-      : node.message.content
-  const flat = raw.replace(/\s+/g, " ").trim()
-  const text = flat.length > 18 ? `${flat.slice(0, 18)}…` : flat
-  return node.message.role === "user" ? `你：${text}` : text
-}
-
-export function TreePane({ session }: TreePaneProps) {
-  const rows = buildRows(session)
-
+export function TreePane({ rows, selectedId, focused }: TreePaneProps) {
   if (rows.length === 0) {
     return (
       <box style={{ paddingLeft: 1, paddingTop: 1 }}>
@@ -62,13 +17,30 @@ export function TreePane({ session }: TreePaneProps) {
 
   return (
     <box style={{ flexDirection: "column", paddingLeft: 1 }}>
-      {rows.map((row) => (
-        <text
-          key={row.node.id}
-          fg={row.node.id === session.leafId ? "#9ece6a" : "#8a8a8a"}
-          content={`${"  ".repeat(row.depth)}${row.marker} ${labelOf(row.node)}`}
-        />
-      ))}
+      {rows.map((row) => {
+        const selected = selectedId === row.id
+        return (
+          <text
+            key={row.id}
+            fg={colorOf(row, selected, focused)}
+            bg={selected && focused ? "#3a3a4a" : undefined}
+            content={lineOf(row)}
+          />
+        )
+      })}
     </box>
   )
+}
+
+function lineOf(row: TreeRow): string {
+  const fold = row.hasChildren ? (row.collapsed ? "▸ " : "▾ ") : "  "
+  const mark = row.isLeaf ? "●" : "○"
+  return `${"  ".repeat(row.depth)}${fold}${mark} ${row.label}`
+}
+
+function colorOf(row: TreeRow, selected: boolean, focused: boolean): string {
+  if (selected && focused) return "#ffffff"
+  if (row.isLeaf) return "#9ece6a"
+  if (row.kind === "compaction") return "#bb9af7"
+  return row.onPath ? "#c0c0c0" : "#6b6b6b"
 }

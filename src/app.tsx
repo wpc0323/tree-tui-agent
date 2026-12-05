@@ -1,6 +1,6 @@
 import type { KeyEvent } from "@opentui/core"
 import { useKeyboard } from "@opentui/react"
-import { useCallback, useReducer, useRef, useState } from "react"
+import { useCallback, useEffect, useReducer, useRef, useState } from "react"
 import type { RiskEvaluator } from "./agent/danger"
 import { runTurn, type TurnSend, type TurnSummarize } from "./agent/loop"
 import type { ConfirmRequest, ToolContext, ToolRegistry } from "./agent/tools/types"
@@ -9,6 +9,7 @@ import { ChatPane } from "./ui/chat-pane"
 import { Composer } from "./ui/composer"
 import { HINTS } from "./ui/keymap"
 import { TreePane } from "./ui/tree-pane"
+import { buildTreeRows, pathIdsOf } from "./ui/tree-rows"
 
 export type SendFn = TurnSend
 
@@ -25,6 +26,8 @@ export interface AppProps {
   summarize?: TurnSummarize
   systemPrompt?: string
 }
+
+type Focus = "composer" | "tree"
 
 interface PendingConfirm {
   request: ConfirmRequest
@@ -65,7 +68,28 @@ export function App({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null)
+  const [focus, setFocus] = useState<Focus>("composer")
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
+  const [draft, setDraft] = useState<string | undefined>(undefined)
   const busyRef = useRef(false)
+
+  const rows = buildTreeRows(session, collapsed)
+
+  /** 切到某个 leaf 后，把它沿途的祖先都展开，否则会「切到看不见的节点」 */
+  const expandToLeaf = useCallback(() => {
+    setCollapsed((prev) => {
+      const next = new Set(prev)
+      for (const id of pathIdsOf(session)) next.delete(id)
+      return next
+    })
+  }, [session])
+
+  useEffect(() => {
+    if (focus === "tree" && selectedId === null) {
+      setSelectedId(session.leafId)
+    }
+  }, [focus, selectedId, session.leafId])
 
   const approve = useCallback(
     (request: ConfirmRequest) =>
@@ -82,12 +106,6 @@ export function App({
     })
   }, [])
 
-  useKeyboard((key: KeyEvent) => {
-    const name = key.name?.toLowerCase()
-    if (name === "y") settle(true)
-    else if (name === "n" || name === "escape") settle(false)
-  })
-
   const handleSubmit = async (value: string) => {
     const text = value.trim()
     if (!text || busyRef.current) return
@@ -97,6 +115,7 @@ export function App({
     setError(null)
 
     session.append({ role: "user", content: text })
+    expandToLeaf()
     bump()
 
     const context: ToolContext = { root: workspaceRoot, approve, risk }
@@ -118,22 +137,114 @@ export function App({
     } finally {
       busyRef.current = false
       setBusy(false)
+      expandToLeaf()
       bump()
     }
   }
 
+  /** 在树上切换当前分支 */
+  const switchTo = useCallback(
+    (id: string) => {
+      const node = session.getNode(id)
+      if (!node) return
+
+      if (node.kind === "message" && node.message.role === "user") {
+        // 编辑重发：leaf 退回该消息的父节点，原文填进输入框，发送即产生新分支
+        session.setLeaf(node.parentId)
+        setDraft(node.message.content)
+      } else {
+        session.setLeaf(node.id)
+      }
+
+      setSelectedId(session.leafId)
+      setFocus("composer")
+      expandToLeaf()
+      bump()
+    },
+    [session, expandToLeaf],
+  )
+
+  const moveSelection = useCallback(
+    (delta: number) => {
+      if (rows.length === 0) return
+      const current = rows.findIndex((row) => row.id === selectedId)
+      const base = current === -1 ? 0 : current
+      const nextIndex = Math.min(Math.max(base + delta, 0), rows.length - 1)
+      const next = rows[nextIndex]
+      if (next) setSelectedId(next.id)
+    },
+    [rows, selectedId],
+  )
+
+  const toggleCollapse = useCallback((id: string, next: boolean) => {
+    setCollapsed((prev) => {
+      const updated = new Set(prev)
+      if (next) updated.add(id)
+      else updated.delete(id)
+      return updated
+    })
+  }, [])
+
+  useKeyboard((key: KeyEvent) => {
+    const name = key.name?.toLowerCase()
+
+    if (confirm) {
+      if (name === "y") settle(true)
+      else if (name === "n" || name === "escape") settle(false)
+      return
+    }
+
+    if (key.ctrl && name === "b") {
+      setFocus((current) => (current === "tree" ? "composer" : "tree"))
+      return
+    }
+
+    if (focus !== "tree") return
+
+    const selected = rows.find((row) => row.id === selectedId)
+
+    switch (name) {
+      case "up":
+      case "k":
+        moveSelection(-1)
+        return
+      case "down":
+      case "j":
+        moveSelection(1)
+        return
+      case "left":
+      case "h":
+        if (selected?.hasChildren && !selected.collapsed) toggleCollapse(selected.id, true)
+        return
+      case "right":
+      case "l":
+        if (selected?.hasChildren && selected.collapsed) toggleCollapse(selected.id, false)
+        return
+      case "return":
+        if (selectedId) switchTo(selectedId)
+        return
+      case "escape":
+        setFocus("composer")
+        return
+      default:
+        return
+    }
+  })
+
   const items = session.pathItems()
+  const hint = focus === "tree" ? HINTS.tree : HINTS.composer
 
   return (
     <box style={{ flexDirection: "column", width: "100%", height: "100%" }}>
       <box style={{ flexDirection: "row", flexGrow: 1, minHeight: 0 }}>
         <box
           border
+          borderColor={focus === "tree" ? "#7aa2f7" : undefined}
           title="会话树"
           style={{ width: 32, flexShrink: 0, flexDirection: "column", paddingTop: 1 }}
         >
           <scrollbox style={{ flexGrow: 1, minHeight: 0 }}>
-            <TreePane session={session} />
+            <TreePane rows={rows} selectedId={selectedId} focused={focus === "tree"} />
           </scrollbox>
         </box>
 
@@ -180,13 +291,20 @@ export function App({
       <box border title="输入" style={{ height: 3, flexShrink: 0 }}>
         <Composer
           onSubmit={handleSubmit}
-          disabled={busy || confirm !== null}
-          placeholder={confirm ? "先回答上面的确认" : undefined}
+          disabled={busy || confirm !== null || focus === "tree"}
+          draft={draft}
+          placeholder={
+            confirm
+              ? "先回答上面的确认"
+              : focus === "tree"
+                ? "会话树已聚焦，Ctrl+B 返回"
+                : undefined
+          }
         />
       </box>
 
       <box style={{ flexDirection: "row", paddingLeft: 1 }}>
-        <text fg="#6b6b6b" content={`${HINTS.submit} · ${HINTS.quit}`} />
+        <text fg="#6b6b6b" content={hint} />
       </box>
     </box>
   )

@@ -61,7 +61,8 @@ tree-tui-agent/
 │   │   ├── chat-pane.tsx # 消息渲染（Markdown / Code / 流式）
 │   │   ├── diff-pane.tsx # 当前节点改了哪些文件（用 Diff 组件）
 │   │   ├── composer.tsx  # 输入框
-│   │   └── keymap.ts     # 键位集中定义
+│   │   ├── tree-rows.ts  # 会话树拍平成可渲染行（纯函数，可单测）
+│   │   └── keymap.ts     # 键位与提示文案集中定义
 │   ├── core/             # 纯逻辑，不 import ui、不 import 渲染库
 │   │   ├── session.ts    # 节点树、leaf 指针、上下文重建
 │   │   ├── types.ts      # Message / Node / Snapshot 类型
@@ -226,6 +227,8 @@ tree-tui-agent/
 （实现期发现的新坑追加到这里）
 
 - **模型名以端点返回的报错为准，不要信文档写法**。DeepSeek 的模型 ID 实际是 `deepseek-flash` / `deepseek-v4-pro`；写 `deepseek-v4.1-flash` 会收到 400，且报错里会直接列出它接受的名字。遇到 400 先读服务端的 `error.message`，再猜。
+- **`mockInput.pressKey` 的参数是 KeyCodes 名称**，不是键名：写 `"ARROW_UP"` 而不是 `"up"`，后者会被逐字打出来（u、p）。可用的名字见 `@opentui/core/testing` 的 `KeyCodes`。
+- **单独按 ESC 在 mock 输入里不产生按键事件**（解析器会等待后续字节）。所以「返回」这类键不要只绑 ESC，必须另给一个能生效的（本项目用 `Ctrl+B` 切换焦点）。
 - **界面测试必须把交互包进 `act`**。`testRender` 会开启 `IS_REACT_ACT_ENVIRONMENT`，`act` 之外发生的状态更新会被 React 丢弃——现象是「模型已返回、界面不刷新」，很容易误判成渲染 bug。
 - **输入框提交后要手动清空**。`InputRenderable` 不自动清空 value，不清的话下一轮会把上一轮的文字接在前面。
 - **杀进程要连子进程一起杀**。Windows 上 `proc.kill()` 只结束外层 `cmd.exe`，子进程仍持有管道，读取会一直挂住——必须 `taskkill /t /f`；POSIX 用独立进程组 `kill(-pid)`。
